@@ -293,7 +293,7 @@ class AKShareAdapter(DataSourceAdapter):
             return None
 
     def get_kline(self, code: str, period: str = "day", limit: int = 120, adj: Optional[str] = None):
-        """AKShare K-line as fallback. Try daily/week/month via stock_zh_a_hist; minutes via stock_zh_a_minute."""
+        """AKShare K-line as fallback. Try daily/week/month via stock_zh_a_hist_em; minutes via stock_zh_a_minute."""
         if not self.is_available():
             return None
         try:
@@ -303,7 +303,9 @@ class AKShareAdapter(DataSourceAdapter):
             if period in ("day", "week", "month"):
                 period_map = {"day": "daily", "week": "weekly", "month": "monthly"}
                 adjust_map = {None: "", "qfq": "qfq", "hfq": "hfq"}
-                df = ak.stock_zh_a_hist(symbol=code6, period=period_map[period], adjust=adjust_map.get(adj, ""))
+                # AKShare >= 1.20.46 将 stock_zh_a_hist 更名为 stock_zh_a_hist_em
+                hist_func = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist")
+                df = hist_func(symbol=code6, period=period_map[period], adjust=adjust_map.get(adj, ""))
                 if df is None or getattr(df, 'empty', True):
                     return None
                 df = df.tail(limit)

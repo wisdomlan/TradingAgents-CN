@@ -13,6 +13,90 @@ from ..base_provider import BaseStockDataProvider
 logger = logging.getLogger(__name__)
 
 
+def _is_push2_rate_limit(error: Exception) -> bool:
+    """
+    判断异常是否为东方财富 push2 接口的 IP 限流
+
+    AKShare 在收到限流时会抛出 Push2RateLimitError 或包含如下关键字的异常：
+    - "push2"
+    - "限流"
+    - "RemoteDisconnected" / "Connection aborted"
+
+    Returns:
+        True 表示是限流
+    """
+    error_text = str(error)
+    markers = (
+        "Push2RateLimit",
+        "push2",
+        "限流",
+        "请求过多",
+        "IP 被临时限流",
+    )
+    return any(marker in error_text for marker in markers)
+
+
+# 历史行情接口的列名映射（不同上游接口列名不同，统一为标准列）
+_HIST_COLUMN_ALIASES = {
+    "日期": "date", "date": "date",
+    "开盘": "open", "open": "open",
+    "收盘": "close", "close": "close",
+    "最高": "high", "high": "high",
+    "最低": "low", "low": "low",
+    "成交量": "volume", "volume": "volume", "vol": "volume",
+    "成交额": "amount", "amount": "amount", "turnover": "amount",
+}
+
+
+def _standardize_hist_df(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    将不同上游接口返回的历史行情 DataFrame 统一为标准列：
+    date/open/high/low/close/volume/amount
+    """
+    if df is None or df.empty:
+        return df
+
+    # 仅保留有映射的列并重命名（优先使用原本就叫标准名的列）
+    rename_map = {}
+    existing_targets = {
+        _HIST_COLUMN_ALIASES.get(col) for col in df.columns
+        if col in ("date", "open", "high", "low", "close", "volume", "amount", "vol")
+    }
+    for col in df.columns:
+        target = _HIST_COLUMN_ALIASES.get(col)
+        if not target:
+            continue
+        # 如果目标列名已存在（原生或已分配），跳过，避免重名
+        if target in existing_targets or target in rename_map.values():
+            continue
+        rename_map[col] = target
+
+    df = df.rename(columns=rename_map)
+
+    # 兜底：去除重名列（保留第一个）
+    df = df.loc[:, ~df.columns.duplicated()]
+
+    # 确保关键列存在
+    for col in ("open", "high", "low", "close", "volume"):
+        if col not in df.columns:
+            df[col] = 0.0
+    if "amount" not in df.columns:
+        df["amount"] = 0.0
+    if "date" not in df.columns:
+        raise ValueError("历史行情数据缺少日期列")
+
+    # 数值转换
+    for col in ("open", "high", "low", "close", "volume", "amount"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
+    # 日期统一为 datetime 并按日期排序
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df = df.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
+
+    keep_cols = ["date", "open", "high", "low", "close", "volume", "amount"]
+    return df[keep_cols]
+
+
 class AKShareProvider(BaseStockDataProvider):
     """
     AKShare统一数据提供器
@@ -31,6 +115,7 @@ class AKShareProvider(BaseStockDataProvider):
         self.connected = False
         self._stock_list_cache = None  # 缓存股票列表，避免重复获取
         self._cache_time = None  # 缓存时间
+        self.last_error = None  # 最近一次数据获取失败的详细原因（供上层展示）
         self._initialize_akshare()
     
     def _initialize_akshare(self):
@@ -164,6 +249,148 @@ class AKShareProvider(BaseStockDataProvider):
         except Exception as e:
             logger.error(f"❌ AKShare初始化失败: {e}")
             self.connected = False
+
+    def _stock_zh_a_hist(self, **kwargs):
+        """
+        调用 AKShare 的 A 股历史行情接口（兼容版本更名）
+
+        AKShare 自 1.20.46 起将 `stock_zh_a_hist` 更名为 `stock_zh_a_hist_em`，
+        旧名称会抛出异常提示改用新名称。此处做兼容处理：
+        优先使用新名称，不存在时回退到旧名称。
+
+        Returns:
+            pandas.DataFrame
+        """
+        ak = self.ak
+        if ak is None:
+            raise RuntimeError("AKShare 未初始化")
+
+        # 优先使用新接口名（1.20.46+）
+        func = getattr(ak, "stock_zh_a_hist_em", None)
+        if func is None:
+            # 回退到旧接口名（兼容低版本 AKShare）
+            func = getattr(ak, "stock_zh_a_hist")
+        return func(**kwargs)
+
+    @staticmethod
+    def _to_prefixed_symbol(code: str) -> str:
+        """
+        将 6 位代码转换为带交易所前缀的代码（腾讯/新浪接口需要）
+
+        - 沪市（60/68/90 开头）→ sh
+        - 深市（00/30/20 开头）→ sz
+        - 北交所（8/4 开头）→ bj
+        """
+        code = str(code).zfill(6)
+        if code.startswith(("60", "68", "90", "5", "1")):
+            return f"sh{code}"
+        elif code.startswith(("8", "4")):
+            return f"bj{code}"
+        return f"sz{code}"
+
+    def _fetch_hist_from_akshare(self, code: str, period: str,
+                                start_date: str, end_date: str) -> pd.DataFrame:
+        """
+        从 AKShare 获取历史行情（东方财富 → 腾讯 → 新浪 依次降级）
+
+        🔥 东方财富 push2 接口容易被 IP 限流，因此当东财失败时
+           自动切换到腾讯、再切换到新浪，保证同步不中断。
+
+        Args:
+            code: 6 位股票代码
+            period: daily/weekly/monthly
+            start_date: YYYYMMDD
+            end_date: YYYYMMDD
+
+        Returns:
+            标准化的 DataFrame（date/open/high/low/close/volume/amount）
+
+        Raises:
+            RuntimeError: 所有 AKShare 接口都失败时
+        """
+        ak = self.ak
+        if ak is None:
+            raise RuntimeError("AKShare 未初始化")
+
+        prefixed = self._to_prefixed_symbol(code)
+        errors = []
+
+        # ---- 1. 东方财富（主力接口，数据最全）----
+        em_func = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist", None)
+        if em_func is not None:
+            try:
+                df = em_func(
+                    symbol=code, period=period,
+                    start_date=start_date, end_date=end_date, adjust="qfq"
+                )
+                if df is not None and not df.empty:
+                    logger.info(f"✅ {code} 历史行情来自 东方财富")
+                    return _standardize_hist_df(df)
+                errors.append("东方财富: 返回空数据")
+            except Exception as e:
+                errors.append(f"东方财富: {e}")
+                if _is_push2_rate_limit(e):
+                    logger.warning(f"⚠️ {code} 东方财富被限流，切换到腾讯/新浪接口")
+                else:
+                    logger.warning(f"⚠️ {code} 东方财富接口失败，尝试其他接口: {e}")
+
+        # ---- 2. 腾讯 ----
+        tx_func = getattr(ak, "stock_zh_a_hist_tx", None)
+        if tx_func is not None:
+            try:
+                df = tx_func(
+                    symbol=prefixed, start_date=start_date, end_date=end_date, adjust="qfq"
+                )
+                if df is not None and not df.empty:
+                    logger.info(f"✅ {code} 历史行情来自 腾讯")
+                    return _standardize_hist_df(df)
+                errors.append("腾讯: 返回空数据")
+            except Exception as e:
+                errors.append(f"腾讯: {e}")
+                logger.warning(f"⚠️ {code} 腾讯接口失败: {e}")
+
+        # ---- 3. 新浪（只支持日线整段拉取，本地按日期过滤）----
+        sina_func = getattr(ak, "stock_zh_a_hist_sina", None)
+        if sina_func is not None and period == "daily":
+            try:
+                df = sina_func(symbol=prefixed)
+                if df is not None and not df.empty:
+                    df = _standardize_hist_df(df)
+                    # 本地按日期区间过滤
+                    start_dt = pd.to_datetime(start_date)
+                    end_dt = pd.to_datetime(end_date)
+                    df = df[(df["date"] >= start_dt) & (df["date"] <= end_dt)]
+                    if not df.empty:
+                        logger.info(f"✅ {code} 历史行情来自 新浪")
+                        return df
+                errors.append("新浪: 返回空数据")
+            except Exception as e:
+                errors.append(f"新浪: {e}")
+                logger.warning(f"⚠️ {code} 新浪接口失败: {e}")
+
+        raise RuntimeError("所有 AKShare 历史行情接口均失败: " + "; ".join(errors))
+
+    async def _fetch_hist_from_baostock(self, code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
+        """
+        从 BaoStock 获取历史行情（AKShare 全部失败时的最后兜底）
+
+        BaoStock 稳定且无限流，但速度较慢，仅在 AKShare 不可用时使用。
+
+        Returns:
+            标准化的 DataFrame 或 None
+        """
+        try:
+            from .baostock import get_baostock_provider
+
+            provider = get_baostock_provider()
+            df = await provider.get_historical_data(code, start_date, end_date, "daily")
+            if df is None or df.empty:
+                return None
+            logger.info(f"✅ {code} 历史行情来自 BaoStock（兜底）")
+            return _standardize_hist_df(df)
+        except Exception as e:
+            logger.warning(f"⚠️ {code} BaoStock 兜底也失败: {e}")
+            return None
 
     def _get_stock_news_direct(self, symbol: str, limit: int = 10) -> Optional[pd.DataFrame]:
         """
@@ -838,7 +1065,7 @@ class AKShareProvider(BaseStockDataProvider):
 
             # 方法2: 尝试获取单只股票实时数据
             def fetch_individual_spot():
-                return self.ak.stock_zh_a_hist(symbol=code, period="daily", adjust="")
+                return self._stock_zh_a_hist(symbol=code, period="daily", adjust="")
 
             try:
                 hist_df = await asyncio.to_thread(fetch_individual_spot)
@@ -943,17 +1170,16 @@ class AKShareProvider(BaseStockDataProvider):
                     code, start_date, end_date, period
                 )
 
-            # 获取历史数据（带重试）
-            max_retries = 3
+            # 获取历史数据（多接口自动降级：东财 → 腾讯 → 新浪，失败再兜底 BaoStock）
+            max_retries = 2
             for attempt in range(max_retries):
                 try:
                     def fetch_historical_data():
-                        return self.ak.stock_zh_a_hist(
-                            symbol=code,
+                        return self._fetch_hist_from_akshare(
+                            code=code,
                             period=ak_period,
                             start_date=start_date_formatted,
                             end_date=end_date_formatted,
-                            adjust="qfq"  # 前复权
                         )
 
                     hist_df = await asyncio.to_thread(fetch_historical_data)
@@ -962,7 +1188,7 @@ class AKShareProvider(BaseStockDataProvider):
                         logger.warning(f"⚠️ {code}历史数据为空")
                         return None
 
-                    # 标准化列名
+                    # 标准化列名（多接口已统一为标准列，这里补充 code/full_symbol）
                     hist_df = self._standardize_historical_columns(hist_df, code)
 
                     logger.debug(f"✅ {code}历史数据获取成功: {len(hist_df)}条记录")
@@ -970,16 +1196,24 @@ class AKShareProvider(BaseStockDataProvider):
 
                 except Exception as retry_error:
                     if attempt < max_retries - 1:
-                        wait_time = (attempt + 1) * 2  # 2秒、4秒、6秒
+                        wait_time = 2
                         logger.warning(f"⚠️ {code} 第{attempt + 1}次尝试失败，{wait_time}秒后重试: {retry_error}")
                         await asyncio.sleep(wait_time)
                     else:
+                        # 🔥 AKShare 所有接口都失败 → 兜底 BaoStock
+                        logger.warning(f"⚠️ {code} AKShare 所有接口失败，尝试 BaoStock 兜底")
+                        bs_df = await self._fetch_hist_from_baostock(code, start_date, end_date)
+                        if bs_df is not None and not bs_df.empty:
+                            return self._standardize_historical_columns(bs_df, code)
                         raise
 
         except Exception as e:
             error_msg = str(e)
+            self.last_error = error_msg
             if "Connection aborted" in error_msg or "RemoteDisconnected" in error_msg:
                 logger.error(f"❌ {code} 网络连接中断，建议稍后重试或减小时间范围")
+            elif "限流" in error_msg or "rate limit" in error_msg.lower():
+                logger.error(f"❌ {code} 数据源限流（东方财富 IP 被临时限制），请稍后重试")
             else:
                 logger.error(f"❌ 获取{code}历史数据失败: {e}")
             return None

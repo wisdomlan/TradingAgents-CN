@@ -441,8 +441,20 @@
         :closable="false"
         style="margin-top: 16px;"
       >
-        批量同步可能需要较长时间，请耐心等待
+        批量同步将在后台执行，窗口可保持打开以查看进度
       </el-alert>
+
+      <!-- 同步进度 -->
+      <div v-if="batchSyncLoading" style="margin-top: 16px;">
+        <el-progress
+          :percentage="batchSyncProgress"
+          :stroke-width="14"
+          status="success"
+        />
+        <div style="margin-top: 8px; color: #909399; font-size: 12px;">
+          {{ batchSyncProgressText || '正在准备同步任务...' }}
+        </div>
+      </div>
 
       <template #footer>
         <el-button @click="batchSyncDialogVisible = false">取消</el-button>
@@ -512,6 +524,7 @@ import {
 import { favoritesApi } from '@/api/favorites'
 import { tagsApi } from '@/api/tags'
 import { stockSyncApi } from '@/api/stockSync'
+import type { BatchSyncTask } from '@/api/stockSync'
 import { normalizeMarketForAnalysis } from '@/utils/market'
 import { ApiClient } from '@/api/request'
 
@@ -548,9 +561,13 @@ const selectedStocks = ref<FavoriteItem[]>([])
 // 批量同步对话框
 const batchSyncDialogVisible = ref(false)
 const batchSyncLoading = ref(false)
+const batchSyncProgress = ref(0)
+const batchSyncProgressText = ref('')
 const batchSyncForm = ref({
-  syncTypes: ['historical', 'financial'],
-  dataSource: 'tushare' as 'tushare' | 'akshare',
+  // 默认全选：历史行情数据、财务数据、基础数据
+  syncTypes: ['historical', 'financial', 'basic'] as string[],
+  // 默认数据源：AKShare
+  dataSource: 'akshare' as 'tushare' | 'akshare',
   days: 365
 })
 
@@ -562,8 +579,10 @@ const currentSyncStock = ref({
   stock_name: ''
 })
 const singleSyncForm = ref({
-  syncTypes: ['realtime'],  // 默认只选中实时行情（最常用）
-  dataSource: 'tushare' as 'tushare' | 'akshare',
+  // 默认全选：实时行情、历史行情数据、财务数据、基础数据
+  syncTypes: ['realtime', 'historical', 'financial', 'basic'] as string[],
+  // 默认数据源：AKShare
+  dataSource: 'akshare' as 'tushare' | 'akshare',
   days: 365
 })
 
@@ -1045,6 +1064,7 @@ const handleSingleSync = async () => {
       sync_realtime: singleSyncForm.value.syncTypes.includes('realtime'),
       sync_historical: singleSyncForm.value.syncTypes.includes('historical'),
       sync_financial: singleSyncForm.value.syncTypes.includes('financial'),
+      sync_basic: singleSyncForm.value.syncTypes.includes('basic'),
       data_source: singleSyncForm.value.dataSource,
       days: singleSyncForm.value.days
     })
@@ -1110,7 +1130,12 @@ const showBatchSyncDialog = () => {
   batchSyncDialogVisible.value = true
 }
 
-// 执行批量同步
+// 批量同步任务轮询间隔
+const BATCH_SYNC_POLL_INTERVAL = 3000
+// 批量同步轮询最大时长（30分钟）
+const BATCH_SYNC_MAX_WAIT = 30 * 60 * 1000
+
+// 执行批量同步（异步任务 + 轮询进度）
 const handleBatchSync = async () => {
   if (batchSyncForm.value.syncTypes.length === 0) {
     ElMessage.warning('请至少选择一种同步内容')
@@ -1121,17 +1146,41 @@ const handleBatchSync = async () => {
   try {
     const symbols = selectedStocks.value.map(stock => stock.stock_code)
 
+    // 1. 启动后台任务
     const res = await stockSyncApi.syncBatch({
       symbols,
       sync_historical: batchSyncForm.value.syncTypes.includes('historical'),
       sync_financial: batchSyncForm.value.syncTypes.includes('financial'),
+      sync_basic: batchSyncForm.value.syncTypes.includes('basic'),
       data_source: batchSyncForm.value.dataSource,
       days: batchSyncForm.value.days
     })
 
-    if (res.success) {
-      const data = res.data
-      let message = `批量同步完成 (共 ${symbols.length} 只股票)\n`
+    if (!res.success) {
+      ElMessage.error(res.message || '批量同步任务启动失败')
+      return
+    }
+
+    const taskId = res.data.task_id
+    ElMessage.info(`批量同步任务已启动，正在同步 ${symbols.length} 只股票...`)
+
+    // 2. 轮询任务进度
+    const task = await pollBatchSyncTask(taskId)
+    if (!task) {
+      ElMessage.error('批量同步任务状态查询失败，请稍后在任务列表中查看')
+      batchSyncDialogVisible.value = false
+      return
+    }
+
+    if (task.status === 'failed') {
+      ElMessage.error(`批量同步失败: ${task.error || '未知错误'}`)
+      return
+    }
+
+    // 3. 展示结果
+    const data = task.result
+    if (data) {
+      let message = `批量同步完成 (共 ${data.total_symbols} 只股票)\n`
 
       if (data.historical_sync) {
         message += `✅ 历史数据: ${data.historical_sync.success_count}/${data.historical_sync.success_count + data.historical_sync.error_count} 成功，共 ${data.historical_sync.total_records} 条记录\n`
@@ -1145,20 +1194,59 @@ const handleBatchSync = async () => {
         message += `✅ 基础数据: ${data.basic_sync.success_count}/${data.basic_sync.total_symbols} 成功\n`
       }
 
-      ElMessage.success(message)
-      batchSyncDialogVisible.value = false
+      message += `\n完全成功: ${data.total_success} 只 | 部分成功: ${data.partial_success} 只 | 失败: ${data.total_failed} 只`
 
-      // 刷新列表
-      await loadFavorites()
+      ElMessage.success(message)
     } else {
-      ElMessage.error(res.message || '批量同步失败')
+      ElMessage.success('批量同步已完成')
     }
+
+    batchSyncDialogVisible.value = false
+
+    // 刷新列表
+    await loadFavorites()
   } catch (error: any) {
     console.error('批量同步失败:', error)
     ElMessage.error(error.message || '批量同步失败，请稍后重试')
   } finally {
     batchSyncLoading.value = false
   }
+}
+
+// 轮询批量同步任务直到结束
+const pollBatchSyncTask = async (taskId: string): Promise<BatchSyncTask | null> => {
+  const startTime = Date.now()
+  let lastProgress = -1
+
+  while (Date.now() - startTime < BATCH_SYNC_MAX_WAIT) {
+    try {
+      const res = await stockSyncApi.getBatchTask(taskId)
+      if (res.success && res.data) {
+        const task = res.data
+
+        // 进度变化时更新提示
+        if (task.progress !== lastProgress) {
+          lastProgress = task.progress
+          batchSyncProgress.value = task.progress
+          batchSyncProgressText.value = task.message
+        }
+
+        // 任务结束
+        if (task.status === 'success' || task.status === 'failed') {
+          batchSyncProgress.value = 100
+          return task
+        }
+      }
+    } catch (error) {
+      console.error('查询批量同步任务失败:', error)
+    }
+
+    await new Promise(resolve => setTimeout(resolve, BATCH_SYNC_POLL_INTERVAL))
+  }
+
+  // 超时
+  ElMessage.warning('批量同步仍在进行中，已停止轮询。可稍后刷新页面查看结果。')
+  return null
 }
 
 const getChangeClass = (changePercent: number) => {

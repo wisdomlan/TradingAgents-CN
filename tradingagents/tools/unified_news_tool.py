@@ -103,6 +103,7 @@ class UnifiedNewsAnalyzer:
         """
         try:
             from tradingagents.dataflows.cache.app_adapter import get_mongodb_client
+            from tradingagents.config.database_manager import get_mongodb_db_name
             from datetime import timedelta
 
             # 🔧 确保 max_news 是整数（防止传入浮点数）
@@ -113,7 +114,7 @@ class UnifiedNewsAnalyzer:
                 logger.warning(f"[统一新闻工具] 无法连接到MongoDB")
                 return ""
 
-            db = client.get_database('tradingagents')
+            db = client.get_database(get_mongodb_db_name())
             collection = db.stock_news
 
             # 标准化股票代码（去除后缀）

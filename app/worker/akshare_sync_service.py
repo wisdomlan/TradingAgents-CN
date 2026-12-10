@@ -679,9 +679,11 @@ class AKShareSyncService:
                     logger.debug(f"✅ {symbol}历史数据同步成功: {saved_count}条记录")
                 else:
                     batch_stats["error_count"] += 1
+                    # 🔥 记录 provider 的详细失败原因（如限流），避免上层只能看到"历史数据为空"
+                    detail = getattr(self.provider, "last_error", None) or "历史数据为空"
                     batch_stats["errors"].append({
                         "code": symbol,
-                        "error": "历史数据为空",
+                        "error": detail,
                         "context": "_process_historical_batch"
                     })
 

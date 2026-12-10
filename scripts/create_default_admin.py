@@ -3,7 +3,9 @@
 创建默认管理员用户
 
 功能：
-- 创建默认管理员用户（admin/admin123）
+- 创建默认管理员用户（默认 admin/admin123）
+- 用户名/密码/邮箱读取自 .env（DEFAULT_ADMIN_USERNAME / DEFAULT_ADMIN_PASSWORD / DEFAULT_ADMIN_EMAIL）
+- MongoDB 连接读取自 .env（MONGODB_*），与后端保持一致
 - 如果用户已存在，可选择覆盖或跳过
 
 使用方法：
@@ -24,10 +26,15 @@ sys.path.insert(0, str(project_root))
 
 from pymongo import MongoClient
 
+from app.core.config import settings
 
-# 配置
-MONGO_URI = "mongodb://admin:tradingagents123@localhost:27017/tradingagents?authSource=admin"
-DB_NAME = "tradingagents"
+
+# 配置（统一从应用配置读取，确保与后端连接同一数据库、同一套账号配置）
+MONGO_URI = settings.MONGO_URI
+DB_NAME = settings.MONGO_DB
+DEFAULT_USERNAME = settings.DEFAULT_ADMIN_USERNAME
+DEFAULT_PASSWORD = settings.DEFAULT_ADMIN_PASSWORD
+DEFAULT_EMAIL = settings.DEFAULT_ADMIN_EMAIL
 
 
 def hash_password(password: str) -> str:
@@ -169,17 +176,18 @@ def main():
     
     parser.add_argument(
         "--username",
-        default="admin",
-        help="用户名（默认: admin）"
+        default=DEFAULT_USERNAME,
+        help=f"用户名（默认: {DEFAULT_USERNAME}，来自 .env 的 DEFAULT_ADMIN_USERNAME）"
     )
     parser.add_argument(
         "--password",
-        default="admin123",
-        help="密码（默认: admin123）"
+        default=DEFAULT_PASSWORD,
+        help=f"密码（默认: {DEFAULT_PASSWORD}，来自 .env 的 DEFAULT_ADMIN_PASSWORD）"
     )
     parser.add_argument(
         "--email",
-        help="邮箱（默认: <username>@tradingagents.cn）"
+        default=DEFAULT_EMAIL,
+        help=f"邮箱（默认: {DEFAULT_EMAIL}，来自 .env 的 DEFAULT_ADMIN_EMAIL）"
     )
     parser.add_argument(
         "--overwrite",
@@ -193,14 +201,15 @@ def main():
     )
     
     args = parser.parse_args()
-    
-    # 设置默认邮箱
+
+    # 邮箱兜底：未配置时按用户名生成
     if not args.email:
         args.email = f"{args.username}@tradingagents.cn"
-    
+
     print("=" * 80)
     print("👤 创建默认管理员用户")
     print("=" * 80)
+    print(f"   数据库: {DB_NAME}")
     print()
     
     # 连接数据库

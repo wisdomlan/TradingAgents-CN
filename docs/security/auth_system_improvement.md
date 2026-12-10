@@ -124,7 +124,7 @@ POST /api/auth-db/reset-password
 {
   "_id": ObjectId,
   "username": "admin",
-  "email": "admin@tradingagents.cn",
+  "email": "zhihui_lan@163.com",
   "hashed_password": "sha256_hash",
   "is_active": true,
   "is_verified": true,
