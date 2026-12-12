@@ -49,7 +49,15 @@ def bridge_config_to_env():
         # 桥接 MongoDB 数据库名称
         from app.core.config import settings
 
-        mongodb_db_name = os.getenv("MONGODB_DATABASE_NAME", "").strip() or settings.MONGO_DB
+        # 库名以 settings.MONGO_DB（已按 scope/版本/实例解析）为准，
+        # 避免 token 用量统计等核心库与主应用写入不同数据库。
+        configured_db_name = os.getenv("MONGODB_DATABASE_NAME", "").strip()
+        mongodb_db_name = settings.MONGO_DB
+        if configured_db_name and configured_db_name != mongodb_db_name:
+            logger.warning(
+                f"⚠️  MONGODB_DATABASE_NAME={configured_db_name} 与解析后的库名 "
+                f"{mongodb_db_name} 不一致，已统一为 {mongodb_db_name}"
+            )
         os.environ["MONGODB_DATABASE_NAME"] = mongodb_db_name
         if "MONGODB_DATABASE" not in os.environ or not os.environ["MONGODB_DATABASE"].strip():
             os.environ["MONGODB_DATABASE"] = mongodb_db_name

@@ -4,6 +4,7 @@ from typing import List
 import os
 import warnings
 import re
+import zlib
 import getpass
 from pathlib import Path
 
@@ -340,11 +341,13 @@ def _read_major_version() -> str:
     v = os.getenv("TRADINGAGENTS_VERSION", "").strip() or os.getenv("APP_VERSION", "").strip()
     if not v:
         try:
-            v = Path(__file__).resolve().parents[3].joinpath("VERSION").read_text(encoding="utf-8").strip()
+            # app/core/config.py -> 仓库根目录是 parents[2]
+            v = Path(__file__).resolve().parents[2].joinpath("VERSION").read_text(encoding="utf-8").strip()
         except Exception:
             v = ""
 
-    m = re.match(r"^\s*(\d+)", v)
+    # VERSION 文件可能带 "v" 前缀（如 v1.0.1），需要先剥离再取大版本号
+    m = re.match(r"^\s*[vV]?(\d+)", v)
     return m.group(1) if m else "0"
 
 
@@ -356,7 +359,10 @@ def _default_instance_tag() -> str:
 
 
 def _sanitize_mongo_db_name(name: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(name)).strip("._-")
+    # MongoDB 数据库名禁止包含 / \ . " $ * < > : | ? 以及空格等字符，
+    # 这里统一只保留 [A-Za-z0-9_-]，其余字符替换为下划线。
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(name))
+    cleaned = re.sub(r"_{2,}", "_", cleaned).strip("._-")
     if not cleaned:
         return "tradingagentscn"
 
@@ -364,7 +370,9 @@ def _sanitize_mongo_db_name(name: str) -> str:
     if len(cleaned) <= max_len:
         return cleaned
 
-    suffix = str(abs(hash(cleaned)) % (10**8)).rjust(8, "0")
+    # 不能使用内置 hash()：字符串哈希每次进程启动都会随机化，
+    # 会导致同名在不同进程中生成不同的库名。这里改用稳定的 crc32。
+    suffix = f"{zlib.crc32(cleaned.encode('utf-8')) % (10 ** 8):08d}"
     return f"{cleaned[:max_len-9]}_{suffix}"
 
 # 自动将代理配置设置到环境变量

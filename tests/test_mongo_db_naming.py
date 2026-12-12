@@ -77,5 +77,21 @@ class MongoDbNamingTests(unittest.TestCase):
                     os.environ[k] = v
 
 
+    def test_sanitizer_removes_illegal_chars(self):
+        from app.core.config import _sanitize_mongo_db_name
+
+        self.assertEqual(_sanitize_mongo_db_name("wisdom.lan-win"), "wisdom_lan-win")
+        self.assertEqual(_sanitize_mongo_db_name("a b/c\\d\"e$f"), "a_b_c_d_e_f")
+        self.assertEqual(_sanitize_mongo_db_name(""), "tradingagentscn")
+
+    def test_sanitizer_is_stable_for_long_names(self):
+        from app.core.config import _sanitize_mongo_db_name
+
+        long_name = "x" * 120
+        first = _sanitize_mongo_db_name(long_name)
+        self.assertEqual(first, _sanitize_mongo_db_name(long_name))
+        self.assertLessEqual(len(first), 63)
+
+
 if __name__ == "__main__":
     unittest.main()
