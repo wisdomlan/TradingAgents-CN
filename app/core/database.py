@@ -437,7 +437,11 @@ close_db = close_database
 
 
 def get_database():
-    """获取数据库实例"""
+    """获取数据库实例
+
+    🔥 使用 settings.MONGO_DB（与 .env 中的 MONGODB_DATABASE_NAME 一致），
+       避免硬编码 'tradingagents' 导致数据写入与读取落到不同数据库。
+    """
     if db_manager.mongo_client is None:
         raise RuntimeError("MongoDB客户端未初始化")
-    return db_manager.mongo_client.tradingagents
+    return db_manager.mongo_client[settings.MONGO_DB]

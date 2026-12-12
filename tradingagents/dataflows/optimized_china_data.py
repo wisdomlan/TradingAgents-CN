@@ -2168,12 +2168,13 @@ def _add_financial_cache_methods():
         """从数据库缓存获取原始财务数据"""
         try:
             from .cache.app_adapter import get_mongodb_client
+            from ..config.database_manager import get_mongodb_db_name
             client = get_mongodb_client()
             if not client:
                 logger.debug(f"📊 [财务缓存] MongoDB客户端不可用")
                 return None
 
-            db = client.get_database('tradingagents')
+            db = client.get_database(get_mongodb_db_name())
 
             # 第一优先级：从 stock_financial_data 集合读取（定时任务同步的持久化数据）
             stock_financial_collection = db.stock_financial_data
@@ -2270,11 +2271,12 @@ def _add_financial_cache_methods():
         """从数据库缓存获取股票基本信息"""
         try:
             from .cache.app_adapter import get_mongodb_client
+            from ..config.database_manager import get_mongodb_db_name
             client = get_mongodb_client()
             if not client:
                 return {}
 
-            db = client.get_database('tradingagents')
+            db = client.get_database(get_mongodb_db_name())
             collection = db.stock_basic_info
 
             # 查找股票基本信息
@@ -2319,12 +2321,13 @@ def _add_financial_cache_methods():
                 return
 
             from .cache.app_adapter import get_mongodb_client
+            from ..config.database_manager import get_mongodb_db_name
             client = get_mongodb_client()
             if not client:
                 logger.debug(f"📊 [财务缓存] MongoDB客户端不可用")
                 return
 
-            db = client.get_database('tradingagents')
+            db = client.get_database(get_mongodb_db_name())
             collection = db.financial_data_cache
 
             from datetime import datetime

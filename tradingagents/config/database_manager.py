@@ -252,10 +252,24 @@ class DatabaseManager:
             return self.mongodb_client
         return None
 
+    def get_mongodb_db_name(self) -> str:
+        """
+        获取 MongoDB 数据库名
+
+        🔥 统一数据库名来源，优先 MONGODB_DATABASE_NAME（app 层 settings 变量），
+           其次 MONGODB_DATABASE，最后兜底默认值。
+        """
+        import os as _os
+        return (
+            _os.getenv("MONGODB_DATABASE_NAME")
+            or self.mongodb_config.get("database")
+            or "tradingagents"
+        )
+
     def get_mongodb_db(self):
         """获取MongoDB数据库实例"""
         if self.mongodb_available and self.mongodb_client:
-            db_name = self.mongodb_config.get("database", "tradingagents")
+            db_name = self.get_mongodb_db_name()
             return self.mongodb_client[db_name]
         return None
 
@@ -383,6 +397,27 @@ def get_cache_backend() -> str:
 def get_mongodb_client():
     """获取MongoDB客户端"""
     return get_database_manager().get_mongodb_client()
+
+def get_mongodb_db_name() -> str:
+    """
+    获取当前配置的 MongoDB 数据库名
+
+    🔥 统一数据库名来源，避免各处硬编码 'tradingagents' 导致
+       写入端与读取端落到不同数据库。
+
+    优先级：
+    1. MONGODB_DATABASE_NAME（app 层 settings 使用的变量）
+    2. MONGODB_DATABASE（tradingagents 层 database_manager 使用的变量）
+    3. tradingagents（兜底默认值）
+    """
+    return get_database_manager().get_mongodb_db_name()
+
+def get_mongodb_db():
+    """获取 MongoDB 数据库实例（使用统一配置的数据库名）"""
+    client = get_mongodb_client()
+    if client is None:
+        return None
+    return client[get_mongodb_db_name()]
 
 def get_redis_client():
     """获取Redis客户端"""

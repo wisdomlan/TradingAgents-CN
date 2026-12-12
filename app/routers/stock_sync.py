@@ -3,13 +3,19 @@
 支持单个股票或批量股票的历史数据和财务数据同步
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
 from app.routers.auth_db import get_current_user
 from app.core.response import ok
 from app.core.database import get_mongo_db
+from app.services.stock_sync_task_service import (
+    batch_sync_task_service,
+    STATUS_RUNNING,
+    STATUS_SUCCESS,
+    STATUS_FAILED,
+)
 from app.worker.tushare_sync_service import get_tushare_sync_service
 from app.worker.akshare_sync_service import get_akshare_sync_service
 from app.worker.financial_data_sync_service import get_financial_sync_service
@@ -98,8 +104,35 @@ async def _sync_latest_to_market_quotes(symbol: str) -> None:
     )
 
 
+def _extract_sync_error(sync_result: Dict[str, Any], default_msg: str) -> str:
+    """
+    从同步结果中提取可读的错误原因
+
+    底层同步服务在失败时会在 errors 列表中记录每只股票的失败详情，
+    这里取第一条作为整体错误信息返回给前端。
+    """
+    errors = sync_result.get("errors") or []
+    if errors:
+        first = errors[0]
+        if isinstance(first, dict):
+            detail = first.get("error") or first.get("message") or ""
+            code = first.get("code") or first.get("symbol") or ""
+            if detail and code:
+                return f"{code}: {detail}"
+            if detail:
+                return str(detail)
+        elif isinstance(first, str):
+            return first
+
+    # 兜底：检查 provider 的最近错误
+    provider_error = sync_result.get("error")
+    if provider_error:
+        return str(provider_error)
+
+    return default_msg
+
+
 class SingleStockSyncRequest(BaseModel):
-    """单股票同步请求"""
     symbol: str = Field(..., description="股票代码（6位）")
     sync_realtime: bool = Field(False, description="是否同步实时行情")
     sync_historical: bool = Field(True, description="是否同步历史数据")
@@ -275,7 +308,14 @@ async def sync_single_stock(
                     "records": hist_result.get("total_records", 0),
                     "message": f"同步了 {hist_result.get('total_records', 0)} 条历史记录"
                 }
-                logger.info(f"✅ {request.symbol} 历史数据同步完成: {hist_result.get('total_records', 0)} 条记录")
+                # 🔥 同步失败时把真实原因返回给前端（避免只显示"未知错误"）
+                if not result["historical_sync"]["success"]:
+                    error_detail = _extract_sync_error(hist_result, "历史数据同步失败")
+                    result["historical_sync"]["error"] = error_detail
+                    result["historical_sync"]["message"] = error_detail
+                    logger.error(f"❌ {request.symbol} 历史数据同步未成功: {error_detail}")
+                else:
+                    logger.info(f"✅ {request.symbol} 历史数据同步完成: {hist_result.get('total_records', 0)} 条记录")
 
                 # 🔥 同步最新历史数据到 market_quotes
                 if hist_result.get("success_count", 0) > 0:
@@ -574,76 +614,160 @@ async def sync_batch_stocks(
     current_user: dict = Depends(get_current_user)
 ):
     """
-    批量同步多个股票的历史数据和财务数据
-    
+    批量同步多个股票的历史数据和财务数据（异步任务模式）
+
+    立即返回 task_id，同步在后台执行，避免长时间阻塞导致 HTTP 超时。
+    使用 GET /api/stock-sync/task/{task_id} 轮询进度与结果。
+
     - **symbols**: 股票代码列表
     - **sync_historical**: 是否同步历史数据
     - **sync_financial**: 是否同步财务数据
+    - **sync_basic**: 是否同步基础数据
     - **data_source**: 数据源（tushare/akshare）
     - **days**: 历史数据天数
     """
     try:
-        logger.info(f"📊 开始批量同步 {len(request.symbols)} 只股票 (数据源: {request.data_source})")
-        
-        result = {
-            "total": len(request.symbols),
+        logger.info(
+            f"📊 收到批量同步请求: {len(request.symbols)} 只股票 (数据源: {request.data_source})"
+        )
+
+        # 校验：至少选择一种同步内容
+        if not (request.sync_historical or request.sync_financial or request.sync_basic):
+            raise HTTPException(status_code=400, detail="请至少选择一种同步内容")
+
+        # 创建任务并立即返回，避免请求阻塞超时
+        task_id = await batch_sync_task_service.create_task({
             "symbols": request.symbols,
-            "historical_sync": None,
-            "financial_sync": None,
-            "basic_sync": None
-        }
-        
-        # 同步历史数据
-        if request.sync_historical:
+            "sync_historical": request.sync_historical,
+            "sync_financial": request.sync_financial,
+            "sync_basic": request.sync_basic,
+            "data_source": request.data_source,
+            "days": request.days,
+            "username": current_user.get("username"),
+        })
+
+        # 后台执行同步任务
+        background_tasks.add_task(
+            _run_batch_sync_task,
+            task_id,
+            request.model_dump(),
+        )
+
+        return ok(
+            data={
+                "task_id": task_id,
+                "status": "pending",
+                "total_symbols": len(request.symbols),
+                "poll_url": f"/api/stock-sync/task/{task_id}",
+            },
+            message=f"批量同步任务已启动 (task_id: {task_id})，共 {len(request.symbols)} 只股票"
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ 创建批量同步任务失败: {e}")
+        raise HTTPException(status_code=500, detail=f"创建批量同步任务失败: {str(e)}")
+
+
+async def _run_batch_sync_task(task_id: str, params: Dict[str, Any]) -> None:
+    """
+    后台执行批量同步任务（由 BackgroundTasks 调用）
+
+    Args:
+        task_id: 任务ID
+        params: 同步参数字典
+    """
+    symbols: List[str] = params.get("symbols", [])
+    sync_historical: bool = params.get("sync_historical", False)
+    sync_financial: bool = params.get("sync_financial", False)
+    sync_basic: bool = params.get("sync_basic", False)
+    data_source: str = params.get("data_source", "tushare")
+    days: int = params.get("days", 30)
+
+    total_symbols = len(symbols)
+    # 各阶段权重：历史 / 财务 / 基础
+    stages = []
+    if sync_historical:
+        stages.append("historical")
+    if sync_financial:
+        stages.append("financial")
+    if sync_basic:
+        stages.append("basic")
+    stage_weight = 100.0 / len(stages) if stages else 100.0
+
+    def stage_progress(stage_index: int, ratio: float) -> int:
+        """计算整体进度百分比"""
+        return int((stage_index * stage_weight) + (ratio * stage_weight))
+
+    result: Dict[str, Any] = {
+        "total": total_symbols,
+        "symbols": symbols,
+        "historical_sync": None,
+        "financial_sync": None,
+        "basic_sync": None,
+    }
+
+    await batch_sync_task_service.update_progress(
+        task_id, 0, f"任务开始执行，共 {total_symbols} 只股票", status=STATUS_RUNNING
+    )
+
+    try:
+        # ---------- 1. 同步历史数据 ----------
+        if sync_historical:
+            await batch_sync_task_service.update_progress(
+                task_id, stage_progress(0, 0), "正在同步历史行情数据..."
+            )
             try:
-                if request.data_source == "tushare":
+                if data_source == "tushare":
                     service = await get_tushare_sync_service()
-                elif request.data_source == "akshare":
+                elif data_source == "akshare":
                     service = await get_akshare_sync_service()
                 else:
-                    raise ValueError(f"不支持的数据源: {request.data_source}")
+                    raise ValueError(f"不支持的数据源: {data_source}")
 
-                # 计算日期范围
                 end_date = datetime.now().strftime('%Y-%m-%d')
-                start_date = (datetime.now() - timedelta(days=request.days)).strftime('%Y-%m-%d')
-                
-                # 批量同步历史数据
+                start_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+
                 hist_result = await service.sync_historical_data(
-                    symbols=request.symbols,
+                    symbols=symbols,
                     start_date=start_date,
                     end_date=end_date,
                     incremental=False
                 )
-                
+
                 result["historical_sync"] = {
                     "success_count": hist_result.get("success_count", 0),
                     "error_count": hist_result.get("error_count", 0),
                     "total_records": hist_result.get("total_records", 0),
-                    "message": f"成功同步 {hist_result.get('success_count', 0)}/{len(request.symbols)} 只股票，共 {hist_result.get('total_records', 0)} 条记录"
+                    "message": f"成功同步 {hist_result.get('success_count', 0)}/{total_symbols} 只股票，共 {hist_result.get('total_records', 0)} 条记录"
                 }
-                logger.info(f"✅ 批量历史数据同步完成: {hist_result.get('success_count', 0)}/{len(request.symbols)}")
-                
+                logger.info(f"✅ 批量历史数据同步完成: {hist_result.get('success_count', 0)}/{total_symbols}")
+
             except Exception as e:
                 logger.error(f"❌ 批量历史数据同步失败: {e}")
                 result["historical_sync"] = {
                     "success_count": 0,
-                    "error_count": len(request.symbols),
+                    "error_count": total_symbols,
                     "error": str(e)
                 }
-        
-        # 同步财务数据
-        if request.sync_financial:
+
+        # ---------- 2. 同步财务数据 ----------
+        if sync_financial:
+            await batch_sync_task_service.update_progress(
+                task_id, stage_progress(len(stages[:stages.index('financial')]), 0),
+                "正在同步财务数据..."
+            )
             try:
                 financial_service = await get_financial_sync_service()
-                
-                # 批量同步财务数据
+
                 fin_results = await financial_service.sync_financial_data(
-                    symbols=request.symbols,
-                    data_sources=[request.data_source],
+                    symbols=symbols,
+                    data_sources=[data_source],
                     batch_size=10
                 )
-                
-                source_stats = fin_results.get(request.data_source)
+
+                source_stats = fin_results.get(data_source)
                 if source_stats:
                     result["financial_sync"] = {
                         "success_count": source_stats.success_count,
@@ -654,26 +778,30 @@ async def sync_batch_stocks(
                 else:
                     result["financial_sync"] = {
                         "success_count": 0,
-                        "error_count": len(request.symbols),
+                        "error_count": total_symbols,
                         "message": "财务数据同步失败"
                     }
-                
-                logger.info(f"✅ 批量财务数据同步完成: {result['financial_sync']['success_count']}/{len(request.symbols)}")
-                
+
+                logger.info(f"✅ 批量财务数据同步完成: {result['financial_sync']['success_count']}/{total_symbols}")
+
             except Exception as e:
                 logger.error(f"❌ 批量财务数据同步失败: {e}")
                 result["financial_sync"] = {
                     "success_count": 0,
-                    "error_count": len(request.symbols),
+                    "error_count": total_symbols,
                     "error": str(e)
                 }
 
-        # 同步基础数据
-        if request.sync_basic:
+        # ---------- 3. 同步基础数据 ----------
+        if sync_basic:
+            await batch_sync_task_service.update_progress(
+                task_id, stage_progress(len(stages[:stages.index('basic')]), 0),
+                "正在同步基础数据..."
+            )
             try:
                 # 🔥 批量同步基础数据
-                # 注意：基础数据同步服务目前只支持 Tushare 数据源
-                if request.data_source == "tushare":
+                # 注意：基础数据同步支持 Tushare 和 AKShare 数据源
+                if data_source == "tushare":
                     from tradingagents.dataflows.providers.china.tushare import TushareProvider
 
                     tushare_provider = TushareProvider()
@@ -681,7 +809,7 @@ async def sync_batch_stocks(
                         success_count = 0
                         error_count = 0
 
-                        for symbol in request.symbols:
+                        for symbol in symbols:
                             try:
                                 basic_info = await tushare_provider.get_stock_basic_info(symbol)
 
@@ -713,49 +841,213 @@ async def sync_batch_stocks(
                         result["basic_sync"] = {
                             "success_count": success_count,
                             "error_count": error_count,
-                            "total_symbols": len(request.symbols),
-                            "message": f"成功同步 {success_count}/{len(request.symbols)} 只股票的基础数据"
+                            "total_symbols": total_symbols,
+                            "message": f"成功同步 {success_count}/{total_symbols} 只股票的基础数据"
                         }
-                        logger.info(f"✅ 批量基础数据同步完成: {success_count}/{len(request.symbols)}")
+                        logger.info(f"✅ 批量基础数据同步完成: {success_count}/{total_symbols}")
                     else:
                         result["basic_sync"] = {
                             "success_count": 0,
-                            "error_count": len(request.symbols),
+                            "error_count": total_symbols,
                             "error": "Tushare 数据源不可用"
                         }
+                elif data_source == "akshare":
+                    # 🔥 AKShare 数据源的批量基础数据同步
+                    db = get_mongo_db()
+                    service = await get_akshare_sync_service()
+                    success_count = 0
+                    error_count = 0
+
+                    for symbol in symbols:
+                        try:
+                            basic_info = await service.provider.get_stock_basic_info(symbol)
+
+                            if basic_info:
+                                # 转换为字典格式
+                                if hasattr(basic_info, 'model_dump'):
+                                    basic_data = basic_info.model_dump()
+                                elif hasattr(basic_info, 'dict'):
+                                    basic_data = basic_info.dict()
+                                else:
+                                    basic_data = basic_info
+
+                                symbol6 = str(symbol).zfill(6)
+                                basic_data["code"] = symbol6
+                                basic_data["symbol"] = symbol6
+                                basic_data["source"] = "akshare"
+                                basic_data["updated_at"] = datetime.utcnow().isoformat()
+
+                                await db.stock_basic_info.update_one(
+                                    {"code": symbol6, "source": "akshare"},
+                                    {"$set": basic_data},
+                                    upsert=True
+                                )
+
+                                success_count += 1
+                                logger.info(f"✅ {symbol} 基础数据同步成功 (AKShare)")
+                            else:
+                                error_count += 1
+                                logger.warning(f"⚠️ {symbol} 未获取到基础数据 (AKShare)")
+                        except Exception as e:
+                            error_count += 1
+                            logger.error(f"❌ {symbol} 基础数据同步失败 (AKShare): {e}")
+
+                    result["basic_sync"] = {
+                        "success_count": success_count,
+                        "error_count": error_count,
+                        "total_symbols": total_symbols,
+                        "message": f"成功同步 {success_count}/{total_symbols} 只股票的基础数据"
+                    }
+                    logger.info(f"✅ 批量基础数据同步完成(AKShare): {success_count}/{total_symbols}")
                 else:
                     result["basic_sync"] = {
                         "success_count": 0,
-                        "error_count": len(request.symbols),
-                        "error": f"基础数据同步仅支持 Tushare 数据源，当前数据源: {request.data_source}"
+                        "error_count": total_symbols,
+                        "error": f"基础数据同步仅支持 Tushare/AKShare 数据源，当前数据源: {data_source}"
                     }
 
             except Exception as e:
                 logger.error(f"❌ 批量基础数据同步失败: {e}")
                 result["basic_sync"] = {
                     "success_count": 0,
-                    "error_count": len(request.symbols),
+                    "error_count": total_symbols,
                     "error": str(e)
                 }
 
-        # 判断整体是否成功
-        hist_success = result["historical_sync"].get("success_count", 0) if request.sync_historical else 0
-        fin_success = result["financial_sync"].get("success_count", 0) if request.sync_financial else 0
-        basic_success = result["basic_sync"].get("success_count", 0) if request.sync_basic else 0
-        total_success = max(hist_success, fin_success, basic_success)
+        # ---------- 4. 汇总统计 ----------
+        # 🔥 修复：每只股票只要任一类型同步成功即视为成功（不再是取三类 max）
+        #    这样三类都部分成功时，能真实反映"完全成功 / 部分成功"的股票数
+        per_symbol_success = _count_symbols_success(
+            symbols=symbols,
+            sync_historical=sync_historical,
+            sync_financial=sync_financial,
+            sync_basic=sync_basic,
+            result=result,
+        )
 
-        # 添加统计信息到结果中
-        result["total_success"] = total_success
-        result["total_symbols"] = len(request.symbols)
+        result["total_success"] = per_symbol_success["total_success"]
+        result["partial_success"] = per_symbol_success["partial_success"]
+        result["total_failed"] = per_symbol_success["total_failed"]
+        result["total_symbols"] = total_symbols
+
+        await batch_sync_task_service.finish_task(task_id, result=result)
+
+        logger.info(
+            f"🎉 批量同步任务完成: 完全成功 {result['total_success']}/{total_symbols}, "
+            f"部分成功 {result['partial_success']}, 失败 {result['total_failed']}"
+        )
+
+    except Exception as e:
+        logger.error(f"❌ 批量同步任务执行失败: {e}", exc_info=True)
+        await batch_sync_task_service.finish_task(task_id, error=str(e))
+
+
+def _count_symbols_success(
+    symbols: List[str],
+    sync_historical: bool,
+    sync_financial: bool,
+    sync_basic: bool,
+    result: Dict[str, Any],
+) -> Dict[str, int]:
+    """
+    统计每只股票的成功情况
+
+    规则：
+    - 全部选中的类型都成功 → 完全成功 (total_success)
+    - 部分类型成功 → 部分成功 (partial_success)
+    - 所有类型都失败 → 失败 (total_failed)
+
+    注意：底层服务只返回汇总计数，不返回逐股票明细，
+    因此这里基于各类型的成功数量做保守估算：
+    - 当某类型 success_count == 总数时，视为该类型全部成功
+    - 否则无法精确区分，保守地将该类型标记为"部分成功"
+    """
+    total = len(symbols)
+    if total == 0:
+        return {"total_success": 0, "partial_success": 0, "total_failed": 0}
+
+    # 统计各类型的成功率
+    type_results = []
+    if sync_historical:
+        h = result.get("historical_sync") or {}
+        type_results.append((h.get("success_count", 0), h.get("error_count", 0), h.get("error")))
+    if sync_financial:
+        f = result.get("financial_sync") or {}
+        type_results.append((f.get("success_count", 0), f.get("error_count", 0), f.get("error")))
+    if sync_basic:
+        b = result.get("basic_sync") or {}
+        type_results.append((b.get("success_count", 0), b.get("error_count", 0), b.get("error")))
+
+    if not type_results:
+        return {"total_success": 0, "partial_success": 0, "total_failed": total}
+
+    # 某类型整体失败（有 error 字段且成功数为 0）→ 该类型全失败
+    failed_types = sum(1 for s, e, err in type_results if err and s == 0)
+    # 某类型完全成功
+    perfect_types = sum(1 for s, e, err in type_results if s >= total and not err)
+
+    if failed_types == len(type_results):
+        # 所有类型都失败
+        return {"total_success": 0, "partial_success": 0, "total_failed": total}
+
+    if failed_types == 0 and perfect_types == len(type_results):
+        # 所有类型都完全成功
+        return {"total_success": total, "partial_success": 0, "total_failed": 0}
+
+    # 混合情况：保守估算 —— 至少有 min(success_count) 只股票全部类型成功
+    min_success = min(s for s, e, err in type_results)
+    total_success = min(min_success, total)
+    # 至少有 max(success_count) 只股票至少一个类型成功
+    max_success = max(s for s, e, err in type_results)
+    partial_or_success = min(max_success, total)
+    partial_success = max(0, partial_or_success - total_success)
+    total_failed = total - total_success - partial_success
+
+    return {
+        "total_success": total_success,
+        "partial_success": partial_success,
+        "total_failed": total_failed,
+    }
+
+
+@router.get("/task/{task_id}")
+async def get_batch_sync_task(
+    task_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    查询批量同步任务状态与结果
+
+    - **task_id**: 任务ID（由 POST /api/stock-sync/batch 返回）
+    """
+    try:
+        task = await batch_sync_task_service.get_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="任务不存在")
 
         return ok(
-            data=result,
-            message=f"批量同步完成: {total_success}/{len(request.symbols)} 只股票成功"
+            data=task,
+            message=f"任务状态: {task.get('status')}"
         )
-        
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"❌ 批量同步失败: {e}")
-        raise HTTPException(status_code=500, detail=f"批量同步失败: {str(e)}")
+        logger.error(f"❌ 查询任务失败: {e}")
+        raise HTTPException(status_code=500, detail=f"查询任务失败: {str(e)}")
+
+
+@router.get("/tasks")
+async def list_batch_sync_tasks(
+    limit: int = 20,
+    current_user: dict = Depends(get_current_user)
+):
+    """查询最近的批量同步任务列表"""
+    try:
+        tasks = await batch_sync_task_service.list_tasks(limit=limit)
+        return ok(data={"tasks": tasks, "total": len(tasks)}, message=f"获取到 {len(tasks)} 个任务")
+    except Exception as e:
+        logger.error(f"❌ 查询任务列表失败: {e}")
+        raise HTTPException(status_code=500, detail=f"查询任务列表失败: {str(e)}")
 
 
 @router.get("/status/{symbol}")

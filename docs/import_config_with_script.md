@@ -120,7 +120,7 @@ python scripts/import_config_and_create_user.py database_export_config_2025-10-1
 ✅ 默认管理员用户创建成功
    用户名: admin
    密码: admin123
-   邮箱: admin@tradingagents.cn
+   邮箱: zhihui_lan@163.com
    角色: 管理员
 
 ================================================================================
@@ -174,7 +174,7 @@ python scripts/create_default_admin.py
 ✅ 管理员用户创建成功
    用户名: admin
    密码: admin123
-   邮箱: admin@tradingagents.cn
+   邮箱: zhihui_lan@163.com
    角色: 管理员
    配额: 10000 次/天
    并发: 10 个
@@ -182,7 +182,7 @@ python scripts/create_default_admin.py
 📋 当前用户列表 (1 个):
 用户名          邮箱                           角色       状态       创建时间
 ------------------------------------------------------------------------------------------
-admin           admin@tradingagents.cn         管理员     激活       2025-10-16 10:30
+admin           zhihui_lan@163.com         管理员     激活       2025-10-16 10:30
 
 ================================================================================
 ✅ 操作完成！
@@ -283,7 +283,7 @@ DB_NAME = "your_db"
 DEFAULT_ADMIN = {
     "username": "admin",
     "password": "admin123",
-    "email": "admin@tradingagents.cn"
+    "email": "zhihui_lan@163.com"
 }
 ```
 

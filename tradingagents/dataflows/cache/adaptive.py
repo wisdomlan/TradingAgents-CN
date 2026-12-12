@@ -162,9 +162,9 @@ class AdaptiveCacheSystem:
             return False
         
         try:
-            db = mongodb_client.tradingagents
+            db = mongodb_client[self.db_manager.get_mongodb_db_name()]
             collection = db.cache
-            
+
             # 序列化数据
             if isinstance(data, pd.DataFrame):
                 serialized_data = data.to_json()
@@ -199,9 +199,9 @@ class AdaptiveCacheSystem:
             return None
         
         try:
-            db = mongodb_client.tradingagents
+            db = mongodb_client[self.db_manager.get_mongodb_db_name()]
             collection = db.cache
-            
+
             doc = collection.find_one({'_id': cache_key})
             if not doc:
                 return None
@@ -344,7 +344,7 @@ class AdaptiveCacheSystem:
         mongodb_client = self.db_manager.get_mongodb_client()
         if mongodb_client:
             try:
-                db = mongodb_client.tradingagents
+                db = mongodb_client[self.db_manager.get_mongodb_db_name()]
 
                 # 统计各个集合
                 for collection_name in ["stock_data", "news_data", "fundamentals_data"]:

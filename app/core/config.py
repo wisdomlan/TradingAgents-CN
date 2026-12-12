@@ -175,6 +175,13 @@ class Settings(BaseSettings):
     SESSION_EXPIRE_HOURS: int = Field(default=24)
     CSRF_SECRET: str = Field(default="change-me-csrf-secret")
 
+    # 默认管理员账号配置
+    # 用于 scripts/create_default_admin.py 等初始化脚本创建初始管理员
+    # 密码存储于 MongoDB，此处仅作为初始化时的初始值
+    DEFAULT_ADMIN_USERNAME: str = Field(default="admin")
+    DEFAULT_ADMIN_PASSWORD: str = Field(default="admin123")
+    DEFAULT_ADMIN_EMAIL: str = Field(default="zhihui_lan@163.com")
+
     # 外部服务配置
     STOCK_DATA_API_URL: str = Field(default="")
     STOCK_DATA_API_KEY: str = Field(default="")

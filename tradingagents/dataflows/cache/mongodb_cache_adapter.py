@@ -32,11 +32,13 @@ class MongoDBCacheAdapter:
     def _init_mongodb_connection(self):
         """初始化MongoDB连接"""
         try:
-            from tradingagents.config.database_manager import get_mongodb_client
+            from tradingagents.config.database_manager import get_mongodb_client, get_mongodb_db_name
             self.mongodb_client = get_mongodb_client()
             if self.mongodb_client:
-                self.db = self.mongodb_client.get_database('tradingagents')
-                logger.debug("✅ MongoDB连接初始化成功")
+                # 🔥 使用统一配置的数据库名（与写入端保持一致）
+                db_name = get_mongodb_db_name()
+                self.db = self.mongodb_client.get_database(db_name)
+                logger.info(f"✅ MongoDB缓存适配器连接成功 (database={db_name})")
             else:
                 logger.warning("⚠️ MongoDB客户端不可用，回退到传统模式")
                 self.use_app_cache = False

@@ -308,7 +308,7 @@ graph LR
 {
   "username": "admin",
   "password": "admin123",  # SHA256 哈希后存储
-  "email": "admin@tradingagents.cn",
+  "email": "zhihui_lan@163.com",
   "is_admin": True,
   "is_active": True,
   "is_verified": True,
