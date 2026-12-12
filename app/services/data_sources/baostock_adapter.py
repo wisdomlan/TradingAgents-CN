@@ -265,7 +265,11 @@ class BaoStockAdapter(DataSourceAdapter):
             days_per_bar = {"day": 2, "week": 10, "month": 35}[period]
             # 上限：BaoStock 日线最早可追溯到 1990-12-19
             max_lookback_days = (datetime.now() - datetime(1990, 12, 19)).days
-            lookback_days = min(max(int(limit) * days_per_bar, 3650), max_lookback_days)
+            if limit is None or int(limit) <= 0:
+                # 🔥 limit<=0 表示不限制，直接追溯到最早可用日期（全历史）
+                lookback_days = max_lookback_days
+            else:
+                lookback_days = min(max(int(limit) * days_per_bar, 3650), max_lookback_days)
             start_date = (datetime.now() - timedelta(days=lookback_days)).strftime('%Y-%m-%d')
 
             lg = bs.login()
@@ -296,7 +300,8 @@ class BaoStockAdapter(DataSourceAdapter):
                 return None
 
             items = []
-            for row in rows[-limit:]:
+            selected_rows = rows if (limit is None or int(limit) <= 0) else rows[-int(limit):]
+            for row in selected_rows:
                 record = dict(zip(rs.fields, row))
                 items.append({
                     "time": record.get("date", ""),
