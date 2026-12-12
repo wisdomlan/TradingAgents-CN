@@ -381,7 +381,7 @@ class BaoStockSyncService:
             if use_incremental:
                 logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (增量模式: 各股票从最后日期到{end_date})...")
             elif days >= 3650:
-                logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (全历史: 1990-01-01到{end_date})...")
+                logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (全历史: 1990-12-19到{end_date})...")
             else:
                 logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (最近{days}天到{end_date})...")
 
@@ -410,6 +410,68 @@ class BaoStockSyncService:
             stats.errors.append(str(e))
             return stats
     
+    async def sync_historical_data_for_symbols(
+        self,
+        symbols: List[str],
+        days: int = 30,
+        batch_size: int = 20,
+        period: str = "daily",
+        incremental: bool = False
+    ) -> BaoStockSyncStats:
+        """
+        同步指定股票列表的历史数据（供 /api/stock-sync 单只/批量同步调用）
+
+        Args:
+            symbols: 股票代码列表
+            days: 同步天数（>=3650 时同步全部历史，日线最早为 1990-12-19）
+            batch_size: 批处理大小
+            period: 数据周期 (daily/weekly/monthly)
+            incremental: 是否增量同步
+
+        Returns:
+            同步统计信息
+        """
+        stats = BaoStockSyncStats()
+
+        try:
+            if not symbols:
+                return stats
+
+            period_name = {"daily": "日线", "weekly": "周线", "monthly": "月线"}.get(period, "日线")
+            end_date = datetime.now().strftime('%Y-%m-%d')
+            use_incremental = incremental or days < 0
+
+            if use_incremental:
+                logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (增量模式: 各股票从最后日期到{end_date})...")
+            elif days >= 3650:
+                logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (全历史: 1990-12-19到{end_date})...")
+            else:
+                logger.info(f"🔄 开始BaoStock{period_name}历史数据同步 (最近{days}天到{end_date})...")
+
+            logger.info(f"📊 开始同步{len(symbols)}只股票的历史数据...")
+
+            for i in range(0, len(symbols), batch_size):
+                batch = symbols[i:i + batch_size]
+                batch_stats = await self._sync_historical_batch(batch, days, end_date, period, use_incremental)
+
+                stats.historical_records += batch_stats.historical_records
+                stats.errors.extend(batch_stats.errors)
+
+                logger.info(f"📊 批次进度: {i + len(batch)}/{len(symbols)}, "
+                          f"记录: {batch_stats.historical_records}, "
+                          f"错误: {len(batch_stats.errors)}")
+
+                # 避免API限制
+                await asyncio.sleep(0.5)
+
+            logger.info(f"✅ BaoStock历史数据同步完成: {stats.historical_records}条记录")
+            return stats
+
+        except Exception as e:
+            logger.error(f"❌ BaoStock历史数据同步失败: {e}")
+            stats.errors.append(str(e))
+            return stats
+
     async def _sync_historical_batch(
         self,
         code_batch: List[str],
@@ -429,8 +491,8 @@ class BaoStockSyncService:
                     start_date = await self._get_last_sync_date(code)
                     logger.debug(f"📅 {code}: 从 {start_date} 开始同步")
                 elif days >= 3650:
-                    # 全历史同步
-                    start_date = "1990-01-01"
+                    # 全历史同步（BaoStock 日线最早可追溯到 1990-12-19）
+                    start_date = "1990-12-19"
                 else:
                     # 固定天数同步
                     start_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
@@ -605,3 +667,16 @@ async def run_baostock_status_check():
         logger.info(f"🔍 BaoStock服务状态: {status['status']}")
     except Exception as e:
         logger.error(f"❌ BaoStock状态检查任务失败: {e}")
+
+
+# 全局同步服务实例
+_baostock_sync_service = None
+
+
+async def get_baostock_sync_service() -> BaoStockSyncService:
+    """获取BaoStock同步服务实例"""
+    global _baostock_sync_service
+    if _baostock_sync_service is None:
+        _baostock_sync_service = BaoStockSyncService()
+        await _baostock_sync_service.initialize()
+    return _baostock_sync_service

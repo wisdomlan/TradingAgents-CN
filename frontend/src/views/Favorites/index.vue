@@ -426,12 +426,18 @@
           <el-radio-group v-model="batchSyncForm.dataSource">
             <el-radio label="tushare">Tushare</el-radio>
             <el-radio label="akshare">AKShare</el-radio>
+            <el-radio label="baostock">BaoStock</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="历史数据天数" v-if="batchSyncForm.syncTypes.includes('historical')">
           <el-input-number v-model="batchSyncForm.days" :min="1" :max="3650" />
           <span style="margin-left: 10px; color: #909399; font-size: 12px;">
-            (最多3650天，约10年)
+            <template v-if="batchSyncForm.dataSource === 'baostock'">
+              (BaoStock 支持 1990-12-19 起的全部日线，设为 3650 即同步全部历史)
+            </template>
+            <template v-else>
+              (最多3650天，约10年)
+            </template>
           </span>
         </el-form-item>
       </el-form>
@@ -489,12 +495,18 @@
           <el-radio-group v-model="singleSyncForm.dataSource">
             <el-radio label="tushare">Tushare</el-radio>
             <el-radio label="akshare">AKShare</el-radio>
+            <el-radio label="baostock">BaoStock</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="历史数据天数" v-if="singleSyncForm.syncTypes.includes('historical')">
           <el-input-number v-model="singleSyncForm.days" :min="1" :max="3650" />
           <span style="margin-left: 10px; color: #909399; font-size: 12px;">
-            (最多3650天，约10年)
+            <template v-if="singleSyncForm.dataSource === 'baostock'">
+              (BaoStock 支持 1990-12-19 起的全部日线，设为 3650 即同步全部历史)
+            </template>
+            <template v-else>
+              (最多3650天，约10年)
+            </template>
           </span>
         </el-form-item>
       </el-form>
@@ -567,7 +579,7 @@ const batchSyncForm = ref({
   // 默认全选：历史行情数据、财务数据、基础数据
   syncTypes: ['historical', 'financial', 'basic'] as string[],
   // 默认数据源：AKShare
-  dataSource: 'akshare' as 'tushare' | 'akshare',
+  dataSource: 'akshare' as 'tushare' | 'akshare' | 'baostock',
   days: 365
 })
 
@@ -582,7 +594,7 @@ const singleSyncForm = ref({
   // 默认全选：实时行情、历史行情数据、财务数据、基础数据
   syncTypes: ['realtime', 'historical', 'financial', 'basic'] as string[],
   // 默认数据源：AKShare
-  dataSource: 'akshare' as 'tushare' | 'akshare',
+  dataSource: 'akshare' as 'tushare' | 'akshare' | 'baostock',
   days: 365
 })
 

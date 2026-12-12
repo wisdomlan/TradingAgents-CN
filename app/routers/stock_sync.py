@@ -18,6 +18,7 @@ from app.services.stock_sync_task_service import (
 )
 from app.worker.tushare_sync_service import get_tushare_sync_service
 from app.worker.akshare_sync_service import get_akshare_sync_service
+from app.worker.baostock_sync_service import get_baostock_sync_service
 from app.worker.financial_data_sync_service import get_financial_sync_service
 import logging
 import asyncio
@@ -132,14 +133,29 @@ def _extract_sync_error(sync_result: Dict[str, Any], default_msg: str) -> str:
     return default_msg
 
 
+SUPPORTED_DATA_SOURCES = ["tushare", "akshare", "baostock"]
+
+# BaoStock 日线最早可追溯到 1990-12-19，days 达到该上限即视为同步全部历史
+BAOSTOCK_FULL_HISTORY_DAYS = 3650
+
+
+def _validate_data_source(data_source: str) -> None:
+    """校验数据源是否受支持"""
+    if data_source not in SUPPORTED_DATA_SOURCES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的数据源: {data_source}，可选: {', '.join(SUPPORTED_DATA_SOURCES)}"
+        )
+
+
 class SingleStockSyncRequest(BaseModel):
     symbol: str = Field(..., description="股票代码（6位）")
     sync_realtime: bool = Field(False, description="是否同步实时行情")
     sync_historical: bool = Field(True, description="是否同步历史数据")
     sync_financial: bool = Field(True, description="是否同步财务数据")
     sync_basic: bool = Field(False, description="是否同步基础数据")
-    data_source: str = Field("tushare", description="数据源: tushare/akshare")
-    days: int = Field(30, description="历史数据天数", ge=1, le=3650)
+    data_source: str = Field("tushare", description="数据源: tushare/akshare/baostock")
+    days: int = Field(30, description="历史数据天数（BaoStock 日线设为3650即从1990-12-19同步全部）", ge=1, le=3650)
 
 
 class BatchStockSyncRequest(BaseModel):
@@ -148,8 +164,8 @@ class BatchStockSyncRequest(BaseModel):
     sync_historical: bool = Field(True, description="是否同步历史数据")
     sync_financial: bool = Field(True, description="是否同步财务数据")
     sync_basic: bool = Field(False, description="是否同步基础数据")
-    data_source: str = Field("tushare", description="数据源: tushare/akshare")
-    days: int = Field(30, description="历史数据天数", ge=1, le=3650)
+    data_source: str = Field("tushare", description="数据源: tushare/akshare/baostock")
+    days: int = Field(30, description="历史数据天数（BaoStock 日线设为3650即从1990-12-19同步全部）", ge=1, le=3650)
 
 
 @router.post("/single")
@@ -169,6 +185,7 @@ async def sync_single_stock(
     - **days**: 历史数据天数
     """
     try:
+        _validate_data_source(request.data_source)
         logger.info(f"📊 开始同步单个股票: {request.symbol} (数据源: {request.data_source})")
 
         result = {
@@ -194,8 +211,9 @@ async def sync_single_stock(
 
                 # 🔥 单个股票实时行情同步：优先使用 AKShare（避免 Tushare 接口限制）
                 actual_data_source = request.data_source
-                if request.data_source == "tushare":
-                    logger.info(f"💡 单个股票实时行情同步，自动切换到 AKShare 数据源（避免 Tushare 接口限制）")
+                if request.data_source in ("tushare", "baostock"):
+                    # BaoStock 没有实时行情接口，也走 AKShare
+                    logger.info(f"💡 单个股票实时行情同步，自动切换到 AKShare 数据源（{request.data_source} 不支持实时行情或存在接口限制）")
                     actual_data_source = "akshare"
                 realtime_debug["data_source_used"] = actual_data_source
                 realtime_debug["attempted_sources"].append(actual_data_source)
@@ -243,7 +261,7 @@ async def sync_single_stock(
 
                 # 🔥 如果切换了数据源，在消息中说明
                 message = f"实时行情同步{'成功' if success else '失败'}"
-                if request.data_source == "tushare" and actual_data_source == "akshare":
+                if request.data_source != actual_data_source:
                     message += "（已自动切换到 AKShare 数据源）"
 
                 db = get_mongo_db()
@@ -284,24 +302,39 @@ async def sync_single_stock(
         # 同步历史数据
         if request.sync_historical:
             try:
-                if request.data_source == "tushare":
-                    service = await get_tushare_sync_service()
-                elif request.data_source == "akshare":
-                    service = await get_akshare_sync_service()
+                if request.data_source in ("tushare", "akshare"):
+                    if request.data_source == "tushare":
+                        service = await get_tushare_sync_service()
+                    else:
+                        service = await get_akshare_sync_service()
+
+                    # 计算日期范围
+                    end_date = datetime.now().strftime('%Y-%m-%d')
+                    start_date = (datetime.now() - timedelta(days=request.days)).strftime('%Y-%m-%d')
+
+                    # 同步历史数据
+                    hist_result = await service.sync_historical_data(
+                        symbols=[request.symbol],
+                        start_date=start_date,
+                        end_date=end_date,
+                        incremental=False
+                    )
+                elif request.data_source == "baostock":
+                    # BaoStock：days >= 3650 时从 1990-12-19 同步全部日线
+                    bs_service = await get_baostock_sync_service()
+                    bs_stats = await bs_service.sync_historical_data_for_symbols(
+                        symbols=[request.symbol],
+                        days=request.days,
+                        incremental=False
+                    )
+                    hist_result = {
+                        "success_count": 1 if bs_stats.historical_records > 0 else 0,
+                        "error_count": 0 if bs_stats.historical_records > 0 else 1,
+                        "total_records": bs_stats.historical_records,
+                        "errors": bs_stats.errors,
+                    }
                 else:
                     raise ValueError(f"不支持的数据源: {request.data_source}")
-
-                # 计算日期范围
-                end_date = datetime.now().strftime('%Y-%m-%d')
-                start_date = (datetime.now() - timedelta(days=request.days)).strftime('%Y-%m-%d')
-
-                # 同步历史数据
-                hist_result = await service.sync_historical_data(
-                    symbols=[request.symbol],
-                    start_date=start_date,
-                    end_date=end_date,
-                    incremental=False
-                )
 
                 result["historical_sync"] = {
                     "success": hist_result.get("success_count", 0) > 0,
@@ -571,10 +604,40 @@ async def sync_single_stock(
                             "success": False,
                             "error": "未获取到基础数据"
                         }
+                elif request.data_source == "baostock":
+                    # 🔥 BaoStock 数据源的基础数据同步
+                    db = get_mongo_db()
+                    symbol6 = str(request.symbol).zfill(6)
+
+                    service = await get_baostock_sync_service()
+                    basic_info = await service.provider.get_stock_basic_info(symbol6)
+
+                    if basic_info:
+                        basic_info["code"] = symbol6
+                        basic_info["symbol"] = symbol6
+                        basic_info["source"] = "baostock"
+                        basic_info["updated_at"] = datetime.utcnow().isoformat()
+
+                        await db.stock_basic_info.update_one(
+                            {"code": symbol6, "source": "baostock"},
+                            {"$set": basic_info},
+                            upsert=True
+                        )
+
+                        result["basic_sync"] = {
+                            "success": True,
+                            "message": "基础数据同步成功"
+                        }
+                        logger.info(f"✅ {request.symbol} 基础数据同步完成 (BaoStock)")
+                    else:
+                        result["basic_sync"] = {
+                            "success": False,
+                            "error": "未获取到基础数据"
+                        }
                 else:
                     result["basic_sync"] = {
                         "success": False,
-                        "error": f"基础数据同步仅支持 Tushare/AKShare 数据源，当前数据源: {request.data_source}"
+                        "error": f"基础数据同步仅支持 Tushare/AKShare/BaoStock 数据源，当前数据源: {request.data_source}"
                     }
 
             except Exception as e:
@@ -627,6 +690,7 @@ async def sync_batch_stocks(
     - **days**: 历史数据天数
     """
     try:
+        _validate_data_source(request.data_source)
         logger.info(
             f"📊 收到批量同步请求: {len(request.symbols)} 只股票 (数据源: {request.data_source})"
         )
@@ -719,22 +783,37 @@ async def _run_batch_sync_task(task_id: str, params: Dict[str, Any]) -> None:
                 task_id, stage_progress(0, 0), "正在同步历史行情数据..."
             )
             try:
-                if data_source == "tushare":
-                    service = await get_tushare_sync_service()
-                elif data_source == "akshare":
-                    service = await get_akshare_sync_service()
+                if data_source in ("tushare", "akshare"):
+                    if data_source == "tushare":
+                        service = await get_tushare_sync_service()
+                    else:
+                        service = await get_akshare_sync_service()
+
+                    end_date = datetime.now().strftime('%Y-%m-%d')
+                    start_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+
+                    hist_result = await service.sync_historical_data(
+                        symbols=symbols,
+                        start_date=start_date,
+                        end_date=end_date,
+                        incremental=False
+                    )
+                elif data_source == "baostock":
+                    # BaoStock：days >= 3650 时从 1990-12-19 同步全部日线
+                    bs_service = await get_baostock_sync_service()
+                    bs_stats = await bs_service.sync_historical_data_for_symbols(
+                        symbols=symbols,
+                        days=days,
+                        incremental=False
+                    )
+                    hist_result = {
+                        "success_count": len(symbols) if bs_stats.historical_records > 0 else 0,
+                        "error_count": 0 if bs_stats.historical_records > 0 else len(symbols),
+                        "total_records": bs_stats.historical_records,
+                        "errors": bs_stats.errors,
+                    }
                 else:
                     raise ValueError(f"不支持的数据源: {data_source}")
-
-                end_date = datetime.now().strftime('%Y-%m-%d')
-                start_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
-
-                hist_result = await service.sync_historical_data(
-                    symbols=symbols,
-                    start_date=start_date,
-                    end_date=end_date,
-                    incremental=False
-                )
 
                 result["historical_sync"] = {
                     "success_count": hist_result.get("success_count", 0),
@@ -899,11 +978,51 @@ async def _run_batch_sync_task(task_id: str, params: Dict[str, Any]) -> None:
                         "message": f"成功同步 {success_count}/{total_symbols} 只股票的基础数据"
                     }
                     logger.info(f"✅ 批量基础数据同步完成(AKShare): {success_count}/{total_symbols}")
+                elif data_source == "baostock":
+                    # 🔥 BaoStock 数据源的批量基础数据同步
+                    db = get_mongo_db()
+                    service = await get_baostock_sync_service()
+                    success_count = 0
+                    error_count = 0
+
+                    for symbol in symbols:
+                        try:
+                            basic_info = await service.provider.get_stock_basic_info(symbol)
+
+                            if basic_info:
+                                symbol6 = str(symbol).zfill(6)
+                                basic_info["code"] = symbol6
+                                basic_info["symbol"] = symbol6
+                                basic_info["source"] = "baostock"
+                                basic_info["updated_at"] = datetime.utcnow().isoformat()
+
+                                await db.stock_basic_info.update_one(
+                                    {"code": symbol6, "source": "baostock"},
+                                    {"$set": basic_info},
+                                    upsert=True
+                                )
+
+                                success_count += 1
+                                logger.info(f"✅ {symbol} 基础数据同步成功 (BaoStock)")
+                            else:
+                                error_count += 1
+                                logger.warning(f"⚠️ {symbol} 未获取到基础数据 (BaoStock)")
+                        except Exception as e:
+                            error_count += 1
+                            logger.error(f"❌ {symbol} 基础数据同步失败 (BaoStock): {e}")
+
+                    result["basic_sync"] = {
+                        "success_count": success_count,
+                        "error_count": error_count,
+                        "total_symbols": total_symbols,
+                        "message": f"成功同步 {success_count}/{total_symbols} 只股票的基础数据"
+                    }
+                    logger.info(f"✅ 批量基础数据同步完成(BaoStock): {success_count}/{total_symbols}")
                 else:
                     result["basic_sync"] = {
                         "success_count": 0,
                         "error_count": total_symbols,
-                        "error": f"基础数据同步仅支持 Tushare/AKShare 数据源，当前数据源: {data_source}"
+                        "error": f"基础数据同步仅支持 Tushare/AKShare/BaoStock 数据源，当前数据源: {data_source}"
                     }
 
             except Exception as e:

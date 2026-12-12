@@ -105,6 +105,7 @@ export const stocksApi = {
    * @param adj 复权方式
    */
   async getKline(symbol: string, period: KlineResponse['period'] = 'day', limit = 120, adj: KlineResponse['adj'] = 'none') {
+    // limit=0 表示不限制（返回全部可用历史）
     return ApiClient.get<KlineResponse>(`/api/stocks/${symbol}/kline`, { period, limit, adj })
   },
 

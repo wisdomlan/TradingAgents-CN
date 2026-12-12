@@ -335,12 +335,18 @@
           <el-radio-group v-model="syncForm.dataSource">
             <el-radio label="tushare">Tushare</el-radio>
             <el-radio label="akshare">AKShare</el-radio>
+            <el-radio label="baostock">BaoStock</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="历史数据天数" v-if="syncForm.syncTypes.includes('historical')">
           <el-input-number v-model="syncForm.days" :min="1" :max="3650" />
           <span style="margin-left: 10px; color: #909399; font-size: 12px;">
-            (最多3650天，约10年)
+            <template v-if="syncForm.dataSource === 'baostock'">
+              (BaoStock 支持 1990-12-19 起的全部日线，设为 3650 即同步全部历史)
+            </template>
+            <template v-else>
+              (最多3650天，约10年)
+            </template>
           </span>
         </el-form-item>
       </el-form>
@@ -438,8 +444,8 @@ const kOption = ref<EChartsOption>({
     type: 'value'
   },
   dataZoom: [
-    { type: 'inside', start: 70, end: 100 },
-    { start: 70, end: 100 }
+    { type: 'inside', start: 70, end: 100, filterMode: 'filter' },
+    { type: 'slider', start: 70, end: 100, filterMode: 'filter', bottom: 0, height: 18 }
   ],
   series: [
     {
@@ -506,7 +512,7 @@ const syncDialogVisible = ref(false)
 const syncLoading = ref(false)
 const syncForm = reactive({
   syncTypes: ['realtime'],  // 默认选中实时行情
-  dataSource: 'tushare' as 'tushare' | 'akshare',
+  dataSource: 'tushare' as 'tushare' | 'akshare' | 'baostock',
   days: 365
 })
 
@@ -816,7 +822,8 @@ watch(period, () => { fetchKline() })
 async function fetchKline() {
   try {
     const param = periodLabelToParam(period.value)
-    const res = await stocksApi.getKline(code.value, param as any, 200, 'none')
+    // limit=0 表示不限制，返回全部可用历史
+    const res = await stocksApi.getKline(code.value, param as any, 0, 'none')
     const d: any = (res as any)?.data || {}
     klineSource.value = d.source
     const items: any[] = Array.isArray(d.items) ? d.items : []

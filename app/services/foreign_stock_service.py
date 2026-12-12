@@ -1052,7 +1052,9 @@ class ForeignStockService:
         }
 
         interval = period_map.get(period, '1d')
-        hist = ticker.history(period=f'{limit}d', interval=interval)
+        # limit 很大时视为不限制（yfinance 支持 'max'）
+        hist_period = 'max' if limit >= 10000 else f'{limit}d'
+        hist = ticker.history(period=hist_period, interval=interval)
 
         if hist.empty:
             raise Exception("无数据")
@@ -1719,7 +1721,9 @@ class ForeignStockService:
         }
 
         interval = period_map.get(period, '1d')
-        hist = ticker.history(period=f'{limit}d', interval=interval)
+        # limit 很大时视为不限制（yfinance 支持 'max'）
+        hist_period = 'max' if limit >= 10000 else f'{limit}d'
+        hist = ticker.history(period=hist_period, interval=interval)
 
         if hist.empty:
             raise Exception("无数据")
@@ -1738,7 +1742,7 @@ class ForeignStockService:
                 'volume': int(row['Volume'])
             })
 
-        return kline_data[-limit:]  # 返回最后limit条
+        return kline_data[-limit:] if limit > 0 else kline_data  # 返回全部或最后 limit 条
 
     def _get_hk_kline_from_finnhub(self, code: str, period: str, limit: int) -> List[Dict]:
         """从Finnhub获取港股K线数据"""
@@ -1794,7 +1798,7 @@ class ForeignStockService:
                 'volume': int(candles['v'][i])
             })
 
-        return kline_data[-limit:]  # 返回最后limit条
+        return kline_data[-limit:] if limit > 0 else kline_data  # 返回全部或最后 limit 条
 
     def _get_hk_news_from_akshare(self, code: str, days: int, limit: int) -> List[Dict]:
         """从AKShare获取港股新闻"""

@@ -422,7 +422,7 @@ async def get_fundamentals(
 async def get_kline(
     code: str,
     period: str = "day",
-    limit: int = 120,
+    limit: int = Query(120, ge=0, description="返回K线根数，0 表示不限制（返回全部可用历史）"),
     adj: str = "none",
     force_refresh: bool = Query(False, description="是否强制刷新（跳过缓存）"),
     current_user: dict = Depends(get_current_user)
@@ -431,6 +431,7 @@ async def get_kline(
     获取K线数据（支持A股/港股/美股）
 
     period: day/week/month/5m/15m/30m/60m
+    limit: 返回根数，0 表示不限制
     adj: none/qfq/hfq
     force_refresh: 是否强制刷新（跳过缓存）
 
@@ -458,7 +459,9 @@ async def get_kline(
         service = ForeignStockService(db=db)
 
         try:
-            kline_data = await service.get_kline(market, normalized_code, period, limit, force_refresh)
+            # limit=0 表示不限制：给远端服务一个足够大的上限
+            effective_limit = limit if limit > 0 else 100000
+            kline_data = await service.get_kline(market, normalized_code, period, effective_limit, force_refresh)
             return ok(data={
                 'code': normalized_code,
                 'period': period,
@@ -502,9 +505,12 @@ async def get_kline(
         from tradingagents.dataflows.cache.mongodb_cache_adapter import get_mongodb_cache_adapter
         adapter = get_mongodb_cache_adapter()
 
-        # 计算日期范围
+        # 计算日期范围（limit=0 表示不限制，查询全部历史）
         end_date = now.strftime("%Y-%m-%d")
-        start_date = (now - timedelta(days=limit * 2)).strftime("%Y-%m-%d")
+        start_date = (
+            (now - timedelta(days=limit * 2)).strftime("%Y-%m-%d")
+            if limit > 0 else "1990-01-01"
+        )
 
         logger.info(f"🔍 尝试从 MongoDB 获取 K 线数据: {code_padded}, period={period} (MongoDB: {mongodb_period}), limit={limit}")
         df = adapter.get_historical_data(code_padded, start_date, end_date, period=mongodb_period)
@@ -512,7 +518,8 @@ async def get_kline(
         if df is not None and not df.empty:
             # 转换 DataFrame 为列表格式
             items = []
-            for _, row in df.tail(limit).iterrows():
+            selected = df if limit <= 0 else df.tail(limit)
+            for _, row in selected.iterrows():
                 items.append({
                     "time": row.get("trade_date", row.get("date", "")),  # 前端期望 time 字段
                     "open": float(row.get("open", 0)),
@@ -535,13 +542,16 @@ async def get_kline(
             from app.services.data_sources.manager import DataSourceManager
 
             mgr = DataSourceManager()
-            # 添加 10 秒超时保护
+            # limit=0 表示不限制：给适配器一个足够大的上限
+            effective_limit = limit if limit > 0 else 100000
+            # 添加超时保护（不限制时耗时更长，放宽到 60 秒）
+            timeout_seconds = 10.0 if limit > 0 else 60.0
             items, source = await asyncio.wait_for(
-                asyncio.to_thread(mgr.get_kline_with_fallback, code_padded, period, limit, adj_norm),
-                timeout=10.0
+                asyncio.to_thread(mgr.get_kline_with_fallback, code_padded, period, effective_limit, adj_norm),
+                timeout=timeout_seconds
             )
         except asyncio.TimeoutError:
-            logger.error(f"❌ 外部 API 获取 K 线超时（10秒）")
+            logger.error(f"❌ 外部 API 获取 K 线超时（{timeout_seconds:.0f}秒）")
             raise HTTPException(status_code=504, detail="获取K线数据超时，请稍后重试")
         except Exception as e:
             logger.error(f"❌ 外部 API 获取 K 线失败: {e}")

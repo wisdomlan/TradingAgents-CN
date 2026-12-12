@@ -142,9 +142,15 @@ class MongoDBCacheAdapter:
                     # 4. 按优先级排序（数字越大优先级越高）
                     enabled.sort(key=lambda x: x.get('priority', 0), reverse=True)
 
-                    # 5. 返回数据源类型列表
-                    result = [ds.get('type', '').lower() for ds in enabled if ds.get('type')]
-                    if result:
+                    # 5. 返回数据源���型列表
+                    configured = [ds.get('type', '').lower() for ds in enabled if ds.get('type')]
+                    if configured:
+                        # 追加未配置的数据源作为兜底（历史数据可能来自其他数据源，
+                        # 例如 BaoStock 的全上市历史），避免页面只能看到其中一段
+                        result = list(configured)
+                        for ds_type in ['tushare', 'akshare', 'baostock']:
+                            if ds_type not in result:
+                                result.append(ds_type)
                         logger.info(f"✅ [数据源优先级] {symbol} ({market_category}): {result}")
                         return result
                     else:
@@ -183,7 +189,9 @@ class MongoDBCacheAdapter:
             # 获取数据源优先级
             priority_order = self._get_data_source_priority(symbol)
 
-            # 按优先级查询
+            # 查询每个数据源的数据（不同数据源的历史区间可能不同：
+            # 例如 AKShare 只有最近10年，BaoStock 可追溯到上市日）
+            source_frames = {}
             for data_source in priority_order:
                 # 构建查询条件
                 query = {
@@ -206,11 +214,35 @@ class MongoDBCacheAdapter:
                 data = list(cursor)
 
                 if data:
-                    df = pd.DataFrame(data)
-                    logger.info(f"✅ [数据来源: MongoDB-{data_source}] {symbol}, {len(df)}条记录 (period={period})")
-                    return df
+                    source_frames[data_source] = pd.DataFrame(data)
+                    logger.info(f"✅ [MongoDB-{data_source}] {symbol}, {len(data)}条记录 (period={period})")
                 else:
                     logger.debug(f"⚠️ [MongoDB-{data_source}] 未找到{period}数据: {symbol}")
+
+            if source_frames:
+                # 合并去重：优先使用历史区间最长的数据源，缺失日期由其他数据源补齐
+                ordered = sorted(
+                    source_frames.items(),
+                    key=lambda kv: (-len(kv[1]), priority_order.index(kv[0]))
+                )
+
+                base_source, merged = ordered[0]
+                seen_dates = set(merged["trade_date"].astype(str))
+                used_sources = [base_source]
+
+                for data_source, df in ordered[1:]:
+                    extra = df[~df["trade_date"].astype(str).isin(seen_dates)]
+                    if not extra.empty:
+                        merged = pd.concat([merged, extra], ignore_index=True)
+                        seen_dates.update(extra["trade_date"].astype(str))
+                        used_sources.append(data_source)
+
+                merged = merged.sort_values("trade_date").reset_index(drop=True)
+                logger.info(
+                    f"✅ [数据来源: MongoDB 合并] {symbol}, {len(merged)}条记录 "
+                    f"(数据源: {', '.join(used_sources)}, period={period})"
+                )
+                return merged
 
             # 所有数据源都没有数据
             logger.warning(f"⚠️ [数据来源: MongoDB] 所有数据源({', '.join(priority_order)})都没有{period}数据: {symbol}，降级到其他数据源")

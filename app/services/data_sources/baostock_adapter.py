@@ -237,10 +237,81 @@ class BaoStockAdapter(DataSourceAdapter):
         return None
 
     def get_kline(self, code: str, period: str = "day", limit: int = 120, adj: Optional[str] = None):
-        """BaoStock not used for K-line here; return None to allow fallback"""
+        """BaoStock K-line（支持日/周/月线，可追溯到上市日）"""
         if not self.is_available():
             return None
-        return None
+        try:
+            import baostock as bs
+
+            code6 = str(code).zfill(6)
+            if code6.startswith('6'):
+                bs_code = f"sh.{code6}"
+            elif code6.startswith(('0', '3')):
+                bs_code = f"sz.{code6}"
+            elif code6.startswith(('8', '4')):
+                bs_code = f"bj.{code6}"
+            else:
+                bs_code = f"sz.{code6}"
+
+            frequency_map = {"day": "d", "week": "w", "month": "m"}
+            if period not in frequency_map:
+                return None
+            bs_frequency = frequency_map[period]
+            # adjustflag: 1 后复权 / 2 前复权 / 3 不复权
+            adjustflag = {"qfq": "2", "hfq": "1"}.get(adj, "3")
+
+            end_date = datetime.now().strftime('%Y-%m-%d')
+            # 按周期估算需要的日历天数（日线约0.7交易日/自然日，周线约5天/根，月线约30天/根）
+            days_per_bar = {"day": 2, "week": 10, "month": 35}[period]
+            # 上限：BaoStock 日线最早可追溯到 1990-12-19
+            max_lookback_days = (datetime.now() - datetime(1990, 12, 19)).days
+            lookback_days = min(max(int(limit) * days_per_bar, 3650), max_lookback_days)
+            start_date = (datetime.now() - timedelta(days=lookback_days)).strftime('%Y-%m-%d')
+
+            lg = bs.login()
+            if lg.error_code != '0':
+                logger.error(f"BaoStock: Login failed: {lg.error_msg}")
+                return None
+
+            try:
+                rs = bs.query_history_k_data_plus(
+                    code=bs_code,
+                    fields="date,code,open,high,low,close,volume,amount",
+                    start_date=start_date,
+                    end_date=end_date,
+                    frequency=bs_frequency,
+                    adjustflag=adjustflag
+                )
+                if rs.error_code != '0':
+                    logger.error(f"BaoStock: K-line query failed: {rs.error_msg}")
+                    return None
+
+                rows = []
+                while (rs.error_code == '0') & rs.next():
+                    rows.append(rs.get_row_data())
+            finally:
+                bs.logout()
+
+            if not rows:
+                return None
+
+            items = []
+            for row in rows[-limit:]:
+                record = dict(zip(rs.fields, row))
+                items.append({
+                    "time": record.get("date", ""),
+                    "open": self._safe_float(record.get("open")),
+                    "high": self._safe_float(record.get("high")),
+                    "low": self._safe_float(record.get("low")),
+                    "close": self._safe_float(record.get("close")),
+                    "volume": self._safe_float(record.get("volume")),
+                    "amount": self._safe_float(record.get("amount")),
+                })
+            return items
+
+        except Exception as e:
+            logger.error(f"BaoStock get_kline failed: {e}")
+            return None
 
     def get_news(self, code: str, days: int = 2, limit: int = 50, include_announcements: bool = True):
         """BaoStock does not provide news in this adapter; return None"""
