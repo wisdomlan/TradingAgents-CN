@@ -415,6 +415,52 @@ const routes: RouteRecordRaw[] = [
   },
 
   {
+    path: '/strategies',
+    name: 'Strategies',
+    component: () => import('@/layouts/BasicLayout.vue'),
+    meta: {
+      title: '策略引擎',
+      icon: 'SetUp',
+      requiresAuth: true,
+      transition: 'slide-up'
+    },
+    children: [
+      {
+        path: '',
+        name: 'StrategiesHome',
+        component: () => import('@/views/Strategies/index.vue'),
+        meta: {
+          title: '策略引擎',
+          requiresAuth: true
+        }
+      }
+    ]
+  },
+
+  {
+    path: '/risk-monitoring',
+    name: 'RiskMonitoring',
+    component: () => import('@/layouts/BasicLayout.vue'),
+    meta: {
+      title: '风控与监控',
+      icon: 'DataLine',
+      requiresAuth: true,
+      transition: 'slide-up'
+    },
+    children: [
+      {
+        path: '',
+        name: 'RiskMonitoringHome',
+        component: () => import('@/views/RiskMonitoring/index.vue'),
+        meta: {
+          title: '风控与监控',
+          requiresAuth: true
+        }
+      }
+    ]
+  },
+
+  {
     path: '/paper',
     name: 'PaperTrading',
     component: () => import('@/layouts/BasicLayout.vue'),

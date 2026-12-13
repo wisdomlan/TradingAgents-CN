@@ -52,6 +52,16 @@
       <template #title>量化回测</template>
     </el-menu-item>
 
+    <el-menu-item index="/strategies">
+      <el-icon><SetUp /></el-icon>
+      <template #title>策略引擎</template>
+    </el-menu-item>
+
+    <el-menu-item index="/risk-monitoring">
+      <el-icon><DataLine /></el-icon>
+      <template #title>风控与监控</template>
+    </el-menu-item>
+
 
     <!-- 分析报告已移至“股票分析”子菜单，保留注释便于追踪 -->
     <!--
@@ -120,7 +130,9 @@ import {
   /* Document 移除：不再使用顶级分析报告菜单图标 */
   Setting,
   InfoFilled,
-  CreditCard
+  CreditCard,
+  SetUp,
+  DataLine
 } from '@element-plus/icons-vue'
 
 const route = useRoute()

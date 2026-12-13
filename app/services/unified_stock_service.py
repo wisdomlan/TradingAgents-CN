@@ -186,7 +186,8 @@ class UnifiedStockService:
         }
 
         # 查询所有匹配的记录
-        cursor = collection.find(filter_query)
+        # 注意：必须排除 _id(ObjectId)，否则结果直接返回给前端时会 JSON 序列化失败
+        cursor = collection.find(filter_query, {"_id": 0})
         all_results = await cursor.to_list(length=None)
         
         if not all_results:
