@@ -484,7 +484,7 @@ class TushareSyncService:
         - 上午：9:30-11:30
         - 下午：13:00-15:00
 
-        注意：此方法不检查节假日，仅检查时间段
+        注意：交易日历（trade_calendar）有数据时会排除节假日；日历缺失时仅检查时间段与周末。
         """
         from datetime import datetime
         import pytz
@@ -493,9 +493,16 @@ class TushareSyncService:
         tz = pytz.timezone('Asia/Shanghai')
         now = datetime.now(tz)
 
-        # 检查是否是周末
-        if now.weekday() >= 5:  # 5=周六, 6=周日
-            return False
+        # 交易日判断：优先交易日历（含节假日），无日历数据时回退工作日
+        try:
+            from app.utils.trading_time import is_trading_day
+
+            if not is_trading_day(now.date()):
+                return False
+        except Exception:
+            # 日历不可用时保持原有行为（仅排除周末）
+            if now.weekday() >= 5:  # 5=周六, 6=周日
+                return False
 
         # 检查时间段
         current_time = now.time()
@@ -736,6 +743,20 @@ class TushareSyncService:
                        f"记录 {stats['total_records']} 条, "
                        f"错误 {stats['error_count']} 个, "
                        f"耗时 {stats['duration']:.2f} 秒")
+
+            # 登记 PIT 版本：本次同步完成时刻即可见时间，供回测复现数据视图
+            from app.services.pit_service import register_version_safely
+
+            await register_version_safely(
+                dataset="stock_daily_quotes",
+                metadata={
+                    "source": "tushare_historical_sync",
+                    "period": period,
+                    "symbols": stats["total_processed"],
+                    "records": stats["total_records"],
+                },
+                note=f"tushare {period} historical sync completed",
+            )
 
             return stats
 

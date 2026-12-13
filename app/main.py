@@ -37,6 +37,7 @@ from app.routers import multi_market_stocks as multi_market_stocks_router
 from app.routers import notifications as notifications_router
 from app.routers import websocket_notifications as websocket_notifications_router
 from app.routers import scheduler as scheduler_router
+from app.routers import quant_data as quant_data_router
 from app.services.basics_sync_service import get_basics_sync_service
 from app.services.multi_source_basics_sync_service import MultiSourceBasicsSyncService
 from app.services.scheduler_service import set_scheduler_instance
@@ -330,6 +331,19 @@ async def lifespan(app: FastAPI):
                 name="实时行情入库服务"
             )
             logger.info(f"⏱ 实时行情入库任务已启动: 每 {settings.QUOTES_INGEST_INTERVAL_SECONDS}s")
+
+        # 交易日历同步任务（量化数据基座：交易日历 / 复权因子 / PIT 版本）
+        if settings.TRADE_CALENDAR_SYNC_ENABLED:
+            from app.services.trading_calendar_service import run_trade_calendar_sync
+
+            scheduler.add_job(
+                run_trade_calendar_sync,
+                CronTrigger.from_crontab(settings.TRADE_CALENDAR_SYNC_CRON, timezone=settings.TIMEZONE),
+                id="trade_calendar_sync",
+                name="交易日历同步",
+                replace_existing=True,
+            )
+            logger.info(f"📅 交易日历同步任务已配置: {settings.TRADE_CALENDAR_SYNC_CRON}")
 
         # Tushare统一数据同步任务配置
         logger.info("🔄 配置Tushare统一数据同步任务...")
@@ -724,6 +738,7 @@ app.include_router(akshare_init.router, prefix="/api", tags=["akshare-init"])
 app.include_router(baostock_init.router, prefix="/api", tags=["baostock-init"])
 app.include_router(historical_data.router, tags=["historical-data"])
 app.include_router(multi_period_sync.router, tags=["multi-period-sync"])
+app.include_router(quant_data_router.router, tags=["quant-data"])
 app.include_router(financial_data.router, tags=["financial-data"])
 app.include_router(news_data.router, tags=["news-data"])
 app.include_router(social_media.router, tags=["social-media"])

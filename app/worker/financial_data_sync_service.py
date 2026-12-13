@@ -137,7 +137,21 @@ class FinancialDataSyncService:
             logger.info(f"✅ {data_source} 财务数据同步完成: "
                        f"成功 {stats.success_count}/{stats.total_symbols} "
                        f"({stats.success_count/max(stats.total_symbols,1)*100:.1f}%)")
-        
+
+        # 登记 PIT 版本：财务数据按公告日 ann_date 判定可见性
+        from app.services.pit_service import register_version_safely
+
+        await register_version_safely(
+            dataset="stock_financial_data",
+            metadata={
+                "source": "financial_data_sync",
+                "data_sources": data_sources,
+                "report_types": report_types,
+                "symbols": len(symbols),
+            },
+            note="financial data sync completed",
+        )
+
         return results
     
     async def _sync_source_financial_data(

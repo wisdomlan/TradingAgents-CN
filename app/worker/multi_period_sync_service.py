@@ -132,7 +132,22 @@ class MultiPeriodSyncService:
             logger.info(f"✅ 多周期数据同步完成: "
                        f"日线{stats.daily_records}, 周线{stats.weekly_records}, "
                        f"月线{stats.monthly_records}条记录")
-            
+
+            # 登记 PIT 版本：记录本次同步完成时刻，供回测复现数据视图
+            from app.services.pit_service import register_version_safely
+
+            await register_version_safely(
+                dataset="stock_daily_quotes",
+                metadata={
+                    "source": "multi_period_sync",
+                    "data_sources": data_sources,
+                    "periods": periods,
+                    "symbols": len(symbols),
+                    "records": stats.daily_records + stats.weekly_records + stats.monthly_records,
+                },
+                note="multi-period sync completed",
+            )
+
             return stats
             
         except Exception as e:

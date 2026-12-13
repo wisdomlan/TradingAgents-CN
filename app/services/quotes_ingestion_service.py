@@ -327,9 +327,16 @@ class QuotesIngestionService:
         - 大大降低错过收盘价的风险
         """
         now = now or datetime.now(self.tz)
-        # 工作日 Mon-Fri
-        if now.weekday() > 4:
-            return False
+        # 交易日判断：优先交易日历（含节假日），无日历数据时回退工作日
+        try:
+            from app.utils.trading_time import is_trading_day
+
+            if not is_trading_day(now.date()):
+                return False
+        except Exception:
+            # 日历不可用时保持原有行为（仅排除周末）
+            if now.weekday() > 4:
+                return False
         t = now.time()
         # 上交所/深交所常规交易时段
         morning = dtime(9, 30)

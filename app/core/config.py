@@ -225,6 +225,12 @@ class Settings(BaseSettings):
     QUOTES_BACKFILL_ON_STARTUP: bool = Field(default=True)
     QUOTES_BACKFILL_ON_OFFHOURS: bool = Field(default=True)
 
+    # 交易日历同步任务（量化数据基座）
+    TRADE_CALENDAR_SYNC_ENABLED: bool = Field(default=True)
+    TRADE_CALENDAR_SYNC_CRON: str = Field(
+        default="0 1 1 * *", description="默认每月 1 日 01:00 同步交易日历"
+    )
+
     # 实时行情接口轮换配置
     QUOTES_ROTATION_ENABLED: bool = Field(
         default=True,
