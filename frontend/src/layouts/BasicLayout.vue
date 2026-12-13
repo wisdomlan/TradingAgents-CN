@@ -14,11 +14,11 @@
           </span>
         </div>
       </div>
-      
+
       <nav class="sidebar-nav">
         <SidebarMenu />
       </nav>
-      
+
       <div class="sidebar-footer">
         <UserProfile />
       </div>
@@ -43,29 +43,29 @@
           >
             <el-icon><Expand v-if="appStore.sidebarCollapsed" /><Fold v-else /></el-icon>
           </el-button>
-          
+
           <Breadcrumb />
         </div>
-        
+
         <div class="header-right">
           <HeaderActions />
         </div>
       </header>
 
-      <!-- 页面内容 -->
+      <!-- 多页签栏 -->
+      <TabBar />
+
+      <!-- 页面内容：每个页签一个独立实例，切换时仅隐藏而不销毁 -->
       <main class="main-content">
-        <div class="content-wrapper">
-          <router-view v-slot="{ Component, route }">
-            <transition
-              :name="route.meta.transition || 'fade'"
-              mode="out-in"
-              appear
-            >
-              <keep-alive :include="keepAliveComponents">
-                <component :is="Component" :key="route.fullPath" />
-              </keep-alive>
-            </transition>
-          </router-view>
+        <div
+          v-for="tab in mountedTabs"
+          :key="`${tab.key}@${tab.version}`"
+          v-show="tab.key === tabsStore.activeKey"
+          class="tab-pane"
+        >
+          <div class="content-wrapper">
+            <TabPage :route="tab.route as any" />
+          </div>
         </div>
       </main>
 
@@ -83,27 +83,48 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { useTabsStore } from '@/stores/tabs'
 import SidebarMenu from '@/components/Layout/SidebarMenu.vue'
 import UserProfile from '@/components/Layout/UserProfile.vue'
 import Breadcrumb from '@/components/Layout/Breadcrumb.vue'
 import HeaderActions from '@/components/Layout/HeaderActions.vue'
 import AppFooter from '@/components/Layout/AppFooter.vue'
+import TabBar from '@/components/Layout/TabBar.vue'
+import TabPage from '@/components/Layout/TabPage.vue'
 import { Expand, Fold } from '@element-plus/icons-vue'
 
 const appStore = useAppStore()
+const tabsStore = useTabsStore()
+const router = useRouter()
 const route = useRoute()
 const { width } = useWindowSize()
 
-// 需要缓存的组件
-const keepAliveComponents = computed(() => [
-  'Dashboard',
-  'StockScreening',
-  'AnalysisHistory',
-  'QueueManagement'
-])
+// 路由变化时登记/激活页签（多页签：同时打开多个业务页面）
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.meta?.hideTab) return
+    // 仪表板作为固定页签常驻
+    tabsStore.ensureAffixTab(router.resolve('/dashboard') as any)
+    tabsStore.addTab(route as any)
+  },
+  { immediate: true }
+)
 
 // 移动端判断
 const isMobile = computed(() => width.value < 768)
+
+// 只挂载访问过的页签（固定页签在首次访问前不加载，避免后台重复请求）
+const mountedTabs = computed(() => tabsStore.tabs.filter(tab => tab.visited))
+
+// 页签切换后通知图表等组件重新计算尺寸（隐藏时容器尺寸为 0）
+watch(
+  () => tabsStore.activeKey,
+  async () => {
+    await nextTick()
+    window.dispatchEvent(new Event('resize'))
+  }
+)
 
 // 点击主内容时，若移动端且侧边栏已展开，则收起
 const handleMainClick = () => {
@@ -220,7 +241,7 @@ watch(() => route.fullPath, () => {
 
     .sidebar-toggle {
       padding: 8px;
-      
+
       .el-icon {
         font-size: 18px;
       }
@@ -237,12 +258,16 @@ watch(() => route.fullPath, () => {
 .main-content {
   flex: 1;
   padding: 24px;
-  min-height: calc(100vh - 60px - 60px); // 减去header和footer高度
+  min-height: calc(100vh - 60px - 40px - 60px); // 减去header、页签栏和footer高度
 
   .content-wrapper {
     max-width: 1400px;
     margin: 0 auto;
   }
+}
+
+.tab-pane {
+  width: 100%;
 }
 
 .footer {
@@ -258,7 +283,7 @@ watch(() => route.fullPath, () => {
 @media (max-width: 768px) {
   .sidebar {
     transform: translateX(-100%);
-    
+
     &:not(.collapsed) {
       transform: translateX(0);
     }
@@ -275,31 +300,5 @@ watch(() => route.fullPath, () => {
   .header {
     padding: 0 16px;
   }
-}
-
-// 路由过渡动画
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.3s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-
-.slide-left-enter-active,
-.slide-left-leave-active {
-  transition: all 0.3s ease;
-}
-
-.slide-left-enter-from {
-  transform: translateX(30px);
-  opacity: 0;
-}
-
-.slide-left-leave-to {
-  transform: translateX(-30px);
-  opacity: 0;
 }
 </style>

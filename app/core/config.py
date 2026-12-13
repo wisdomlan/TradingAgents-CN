@@ -231,6 +231,16 @@ class Settings(BaseSettings):
         default="0 1 1 * *", description="默认每月 1 日 01:00 同步交易日历"
     )
 
+    # 时序存储（K 线，尤其分钟线）
+    TIMESERIES_BACKEND: str = Field(
+        default="mongodb", description="K 线时序存储后端: mongodb / clickhouse"
+    )
+    CLICKHOUSE_HOST: str = Field(default="localhost")
+    CLICKHOUSE_PORT: int = Field(default=8123)
+    CLICKHOUSE_DATABASE: str = Field(default="tradingagents")
+    CLICKHOUSE_USERNAME: str = Field(default="default")
+    CLICKHOUSE_PASSWORD: str = Field(default="")
+
     # 实时行情接口轮换配置
     QUOTES_ROTATION_ENABLED: bool = Field(
         default=True,

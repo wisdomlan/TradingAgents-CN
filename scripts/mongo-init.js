@@ -60,6 +60,17 @@ db.createCollection('sync_status');
 db.createCollection('system_logs');
 db.createCollection('token_usage');
 
+// 量化数据基座（交易日历 / 复权因子 / PIT 版本 / 数据质量 / 参考数据 / 时序 K 线）
+db.createCollection('trade_calendar');
+db.createCollection('stock_adj_factors');
+db.createCollection('stock_dividend_events');
+db.createCollection('dataset_versions');
+db.createCollection('market_data_quality_issues');
+db.createCollection('stock_index_members');
+db.createCollection('stock_suspensions');
+db.createCollection('stock_share_floats');
+db.createCollection('kline_bars');
+
 print('✓ 集合创建完成');
 
 // ===== 创建索引 =====
@@ -149,6 +160,49 @@ db.system_logs.createIndex({ "timestamp": -1 }, { expireAfterSeconds: 604800 });
 db.token_usage.createIndex({ "user_id": 1, "timestamp": -1 });
 db.token_usage.createIndex({ "model": 1, "timestamp": -1 });
 db.token_usage.createIndex({ "timestamp": -1 });
+
+// 交易日历索引（与 app/services/trading_calendar_service.py 保持一致）
+db.trade_calendar.createIndex({ "exchange": 1, "cal_date": 1 }, { unique: true, name: "exchange_date_unique" });
+db.trade_calendar.createIndex({ "cal_date": 1, "is_open": 1 }, { name: "date_open_index" });
+db.trade_calendar.createIndex({ "is_open": 1, "cal_date": 1 }, { name: "open_date_index" });
+
+// 复权因子索引
+db.stock_adj_factors.createIndex({ "symbol": 1, "trade_date": 1 }, { unique: true, name: "symbol_date_unique" });
+db.stock_adj_factors.createIndex({ "trade_date": -1 }, { name: "date_index" });
+
+// 分红送配索引
+db.stock_dividend_events.createIndex({ "symbol": 1, "ex_date": -1 }, { name: "symbol_exdate_index" });
+db.stock_dividend_events.createIndex({ "symbol": 1, "record_date": -1 }, { name: "symbol_recorddate_index" });
+
+// PIT 数据版本索引
+db.dataset_versions.createIndex({ "dataset": 1, "version": -1 }, { unique: true, name: "dataset_version_unique" });
+db.dataset_versions.createIndex({ "dataset": 1, "as_of": -1 }, { name: "dataset_asof_index" });
+
+// 数据质量问题索引
+db.market_data_quality_issues.createIndex({ "check_id": 1, "symbol": 1 }, { name: "check_symbol_index" });
+db.market_data_quality_issues.createIndex({ "issue_type": 1, "severity": 1 }, { name: "type_severity_index" });
+db.market_data_quality_issues.createIndex({ "symbol": 1, "trade_date": -1 }, { name: "symbol_date_index" });
+db.market_data_quality_issues.createIndex({ "checked_at": -1 }, { name: "checked_at_index" });
+
+// 指数成分索引（as-of 查询）
+db.stock_index_members.createIndex({ "index_code": 1, "symbol": 1, "trade_date": 1 }, { unique: true, name: "index_symbol_date_unique" });
+db.stock_index_members.createIndex({ "symbol": 1, "trade_date": -1 }, { name: "symbol_date_index" });
+db.stock_index_members.createIndex({ "index_code": 1, "trade_date": -1 }, { name: "index_date_index" });
+
+// 停复牌索引
+db.stock_suspensions.createIndex({ "symbol": 1, "trade_date": 1 }, { unique: true, name: "symbol_date_unique" });
+db.stock_suspensions.createIndex({ "suspend_date": 1, "resume_date": 1 }, { name: "range_index" });
+
+// 限售解禁索引
+db.stock_share_floats.createIndex({ "symbol": 1, "float_date": 1 }, { unique: true, name: "symbol_date_unique" });
+
+// 时序 K 线索引（MongoDB 后端）
+db.kline_bars.createIndex(
+  { "symbol": 1, "period": 1, "bar_time": 1, "data_source": 1 },
+  { unique: true, name: "symbol_period_time_source_unique" }
+);
+db.kline_bars.createIndex({ "symbol": 1, "period": 1, "trade_date": -1 }, { name: "symbol_period_date_index" });
+db.kline_bars.createIndex({ "period": 1, "trade_date": -1 }, { name: "period_date_index" });
 
 print('✓ 索引创建完成');
 

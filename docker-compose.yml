@@ -121,6 +121,38 @@ services:
         max-size: "50m"
         max-file: "2"
 
+  # ClickHouse 时序数据库（K 线/分钟线，可选：TIMESERIES_BACKEND=clickhouse）
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3-alpine
+    container_name: tradingagents-clickhouse
+    restart: unless-stopped
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: tradingagents
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+      TZ: "Asia/Shanghai"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - tradingagents-network
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "2"
+
   # Redis 缓存服务
   redis:
     image: redis:7-alpine
@@ -199,6 +231,9 @@ volumes:
   redis_data:
     driver: local
     name: tradingagents_redis_data
+  clickhouse_data:
+    driver: local
+    name: tradingagents_clickhouse_data
 
 # 网络定义
 networks:

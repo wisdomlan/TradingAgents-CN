@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import { nextTick } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useTabsStore } from '@/stores/tabs'
 import { ElMessage } from 'element-plus'
 import NProgress from 'nprogress'
 import 'nprogress/nprogress.css'
@@ -36,7 +37,8 @@ const routes: RouteRecordRaw[] = [
       title: '仪表板',
       icon: 'Dashboard',
       requiresAuth: true,
-      transition: 'fade'
+      transition: 'fade',
+      affixTab: true
     },
     children: [
       {
@@ -174,7 +176,8 @@ const routes: RouteRecordRaw[] = [
           title: '股票详情',
           requiresAuth: true,
           hideInMenu: true,
-          transition: 'fade'
+          transition: 'fade',
+          dynamicTabTitle: true
         }
       }
     ]
@@ -228,7 +231,8 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/Reports/ReportDetail.vue'),
         meta: {
           title: '报告详情',
-          requiresAuth: true
+          requiresAuth: true,
+          dynamicTabTitle: true
         }
       },
       {
@@ -333,6 +337,24 @@ const routes: RouteRecordRaw[] = [
           title: '定时任务',
           requiresAuth: true
         }
+      },
+      {
+        path: 'data-quality',
+        name: 'DataQualityManagement',
+        component: () => import('@/views/System/DataQualityManagement.vue'),
+        meta: {
+          title: '数据质量管理',
+          requiresAuth: true
+        }
+      },
+      {
+        path: 'trading-calendar',
+        name: 'TradingCalendarManagement',
+        component: () => import('@/views/System/TradingCalendarManagement.vue'),
+        meta: {
+          title: '交易日历',
+          requiresAuth: true
+        }
       }
     ]
   },
@@ -344,6 +366,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: '登录',
       hideInMenu: true,
+      hideTab: true,
       transition: 'fade'
     }
   },
@@ -389,6 +412,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: '页面不存在',
       hideInMenu: true,
+      hideTab: true,
       requiresAuth: true
     }
   }
@@ -414,6 +438,12 @@ router.beforeEach(async (to, from, next) => {
 
   const authStore = useAuthStore()
   const appStore = useAppStore()
+  const tabsStore = useTabsStore()
+
+  // 进入登录页时清空页签，避免登出后残留上一个用户的页面
+  if (to.name === 'Login') {
+    tabsStore.reset()
+  }
 
   // 设置页面标题
   const title = to.meta.title as string

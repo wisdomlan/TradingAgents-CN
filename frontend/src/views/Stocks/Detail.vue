@@ -116,12 +116,21 @@
               <div>价格K线</div>
               <div class="periods">
                 <el-segmented v-model="period" :options="periodOptions" size="small" />
+                <el-select
+                  v-model="adjMode"
+                  size="small"
+                  class="adj-select"
+                  :disabled="period === '1分'"
+                  @change="fetchKline"
+                >
+                  <el-option v-for="opt in adjOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                </el-select>
               </div>
             </div>
           </template>
           <div class="kline-container">
             <v-chart class="k-chart" :option="kOption" autoresize />
-            <div class="legend">当前周期：{{ period }} · 数据源：{{ klineSource || '-' }} · 最近：{{ lastKTime || '-' }} · 收：{{ fmtPrice(lastKClose) }}</div>
+            <div class="legend">当前周期：{{ period }} · 复权：{{ adjOptions.find(o => o.value === adjMode)?.label }} · 数据源：{{ klineSource || '-' }} · 最近：{{ lastKTime || '-' }} · 收：{{ fmtPrice(lastKClose) }}</div>
           </div>
         </el-card>
 
@@ -368,6 +377,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { TrendCharts, Star, Refresh, Link, Document, Clock, Reading, CreditCard, Delete } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import { stocksApi } from '@/api/stocks'
+import { quantDataApi } from '@/api/quantData'
 import { analysisApi } from '@/api/analysis'
 import { ApiClient } from '@/api/request'
 import { stockSyncApi } from '@/api/stockSync'
@@ -801,19 +811,31 @@ watch(() => route.params.code, async (newCode, oldCode) => {
 
 
 // K线占位相关
-const periodOptions = ['日K','周K','月K']
+const periodOptions = ['1分', '5分', '15分', '30分', '60分', '日K', '周K', '月K']
 const period = ref('日K')
+
+const adjOptions = [
+  { label: '不复权', value: 'none' },
+  { label: '前复权', value: 'qfq' },
+  { label: '后复权', value: 'hfq' }
+] as const
+const adjMode = ref<'none' | 'qfq' | 'hfq'>('none')
 
 const klineSource = ref<string | undefined>(undefined)
 
+const PERIOD_PARAM_MAP: Record<string, string> = {
+  '1分': '1m',
+  '5分': '5m',
+  '15分': '15m',
+  '30分': '30m',
+  '60分': '60m',
+  '日K': 'day',
+  '周K': 'week',
+  '月K': 'month'
+}
+
 function periodLabelToParam(p: string): string {
-  if (p.includes('5')) return '5m'
-  if (p.includes('15')) return '15m'
-  if (p.includes('60')) return '60m'
-  if (p.includes('日')) return 'day'
-  if (p.includes('周')) return 'week'
-  if (p.includes('月')) return 'month'
-  return '5m'
+  return PERIOD_PARAM_MAP[p] || 'day'
 }
 
 // 当周期切换时刷新K线
@@ -822,11 +844,26 @@ watch(period, () => { fetchKline() })
 async function fetchKline() {
   try {
     const param = periodLabelToParam(period.value)
-    // limit=0 表示不限制，返回全部可用历史
-    const res = await stocksApi.getKline(code.value, param as any, 0, 'none')
-    const d: any = (res as any)?.data || {}
-    klineSource.value = d.source
-    const items: any[] = Array.isArray(d.items) ? d.items : []
+    let items: any[] = []
+    let source: string | undefined
+
+    if (param === '1m') {
+      // 1 分钟线来自量化数据基座的时序存储
+      const res = await quantDataApi.getStoredBars(code.value, { period: '1m', limit: 2000 })
+      const d: any = (res as any)?.data || {}
+      items = Array.isArray(d.bars) ? d.bars : []
+      source = 'timeseries'
+      if (!items.length) {
+        ElMessage.warning('暂无 1 分钟线数据，请先在「数据质量 / 时序 K 线」中同步分钟线')
+      }
+    } else {
+      // limit=0 表示不限制，返回全部可用历史
+      const res = await stocksApi.getKline(code.value, param as any, 0, adjMode.value)
+      const d: any = (res as any)?.data || {}
+      source = d.source
+      items = Array.isArray(d.items) ? d.items : []
+    }
+    klineSource.value = source
 
     const category: string[] = []
     const values: number[][] = [] // [open, close, low, high]
@@ -1265,7 +1302,9 @@ function exportReport() {
 .stats .item b { color: var(--el-text-color-primary); font-size: 14px; }
 
 .body { margin-top: 4px; }
-.card-hd { display: flex; align-items: center; justify-content: space-between; }
+.card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.card-hd .periods { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.card-hd .adj-select { width: 110px; }
 .k-chart { height: 320px; }
 .legend { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 

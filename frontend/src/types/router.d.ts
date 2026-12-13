@@ -13,5 +13,11 @@ declare module 'vue-router' {
     hideInMenu?: boolean
     // 页面切换动画名称（用于 <transition name="...">）
     transition?: string
+    // 固定页签，不可关闭（多页签）
+    affixTab?: boolean
+    // 是否隐藏页签（多页签）
+    hideTab?: boolean
+    // 页签标题是否追加路由参数（例如股票详情、报告详情）
+    dynamicTabTitle?: boolean
   }
 }

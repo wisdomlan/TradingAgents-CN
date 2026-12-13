@@ -60,6 +60,7 @@ dependencies = [
     # 数据处理和分析
     "pandas>=2.3.0",
     "plotly>=5.0.0",
+    "clickhouse-connect>=0.7.0",  # 可选时序存储后端（TIMESERIES_BACKEND=clickhouse）
 
     # 网络爬虫和解析
     "curl-cffi>=0.6.0",  # 模拟真实浏览器TLS指纹，绕过反爬虫检测

@@ -3,7 +3,7 @@
     <!-- 网络状态指示器 -->
     <NetworkStatus />
 
-    <!-- 主要内容区域 -->
+    <!-- 主要内容区域：多页签模式下布局只挂载一次，页面实例由布局内部的页签管理 -->
     <router-view v-slot="{ Component, route }">
       <transition
         :name="(route?.meta?.transition as string) || 'fade'"
@@ -11,7 +11,7 @@
         appear
       >
         <keep-alive :include="keepAliveComponents">
-          <component :is="Component" :key="route?.fullPath || 'default'" />
+          <component :is="Component" />
         </keep-alive>
       </transition>
     </router-view>
@@ -31,11 +31,9 @@ import NetworkStatus from '@/components/NetworkStatus.vue'
 import axios from 'axios'
 import { configApi } from '@/api/config'
 
-// 需要缓存的组件
+// 需要缓存的组件：布局保持常驻，页面实例由布局内部的多页签管理
 const keepAliveComponents = computed(() => [
-  'Dashboard',
-  'StockScreening',
-  'AnalysisHistory'
+  'BasicLayout'
 ])
 
 // 配置向导

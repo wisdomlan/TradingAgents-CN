@@ -87,6 +87,8 @@
         <el-menu-item index="/settings/system-logs">系统日志</el-menu-item>
         <el-menu-item index="/settings/sync">多数据源同步</el-menu-item>
         <el-menu-item index="/settings/scheduler">定时任务</el-menu-item>
+        <el-menu-item index="/settings/data-quality">数据质量管理</el-menu-item>
+        <el-menu-item index="/settings/trading-calendar">交易日历</el-menu-item>
         <el-menu-item index="/settings/usage">使用统计</el-menu-item>
       </el-sub-menu>
     </el-sub-menu>

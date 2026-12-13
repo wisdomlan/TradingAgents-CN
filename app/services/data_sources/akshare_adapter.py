@@ -322,7 +322,7 @@ class AKShareAdapter(DataSourceAdapter):
                 return items
             else:
                 # minutes
-                per_map = {"5m": "5", "15m": "15", "30m": "30", "60m": "60"}
+                per_map = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "60m": "60"}
                 if period not in per_map:
                     return None
                 df = ak.stock_zh_a_minute(symbol=code6, period=per_map[period], adjust=adj if adj in ("qfq", "hfq") else "")
