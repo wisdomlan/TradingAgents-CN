@@ -38,6 +38,8 @@ from app.routers import notifications as notifications_router
 from app.routers import websocket_notifications as websocket_notifications_router
 from app.routers import scheduler as scheduler_router
 from app.routers import quant_data as quant_data_router
+from app.routers import backtest as backtest_router
+from app.routers import quant_auxiliary as quant_auxiliary_router
 from app.services.basics_sync_service import get_basics_sync_service
 from app.services.multi_source_basics_sync_service import MultiSourceBasicsSyncService
 from app.services.scheduler_service import set_scheduler_instance
@@ -739,6 +741,8 @@ app.include_router(baostock_init.router, prefix="/api", tags=["baostock-init"])
 app.include_router(historical_data.router, tags=["historical-data"])
 app.include_router(multi_period_sync.router, tags=["multi-period-sync"])
 app.include_router(quant_data_router.router, tags=["quant-data"])
+app.include_router(backtest_router.router, tags=["backtest"])
+app.include_router(quant_auxiliary_router.router, tags=["quant-auxiliary"])
 app.include_router(financial_data.router, tags=["financial-data"])
 app.include_router(news_data.router, tags=["news-data"])
 app.include_router(social_media.router, tags=["social-media"])

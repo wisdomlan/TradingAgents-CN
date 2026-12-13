@@ -355,6 +355,15 @@ const routes: RouteRecordRaw[] = [
           title: '交易日历',
           requiresAuth: true
         }
+      },
+      {
+        path: 'auxiliary-data',
+        name: 'AuxiliaryDataManagement',
+        component: () => import('@/views/System/AuxiliaryDataManagement.vue'),
+        meta: {
+          title: '辅助行情数据',
+          requiresAuth: true
+        }
       }
     ]
   },
@@ -382,6 +391,29 @@ const routes: RouteRecordRaw[] = [
       transition: 'fade'
     }
   },
+  {
+    path: '/backtest',
+    name: 'Backtest',
+    component: () => import('@/layouts/BasicLayout.vue'),
+    meta: {
+      title: '量化回测',
+      icon: 'TrendCharts',
+      requiresAuth: true,
+      transition: 'slide-up'
+    },
+    children: [
+      {
+        path: '',
+        name: 'BacktestHome',
+        component: () => import('@/views/Backtest/index.vue'),
+        meta: {
+          title: '量化回测',
+          requiresAuth: true
+        }
+      }
+    ]
+  },
+
   {
     path: '/paper',
     name: 'PaperTrading',

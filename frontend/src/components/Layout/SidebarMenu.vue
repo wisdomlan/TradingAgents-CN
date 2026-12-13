@@ -47,6 +47,11 @@
       <template #title>模拟交易</template>
     </el-menu-item>
 
+    <el-menu-item index="/backtest">
+      <el-icon><TrendCharts /></el-icon>
+      <template #title>量化回测</template>
+    </el-menu-item>
+
 
     <!-- 分析报告已移至“股票分析”子菜单，保留注释便于追踪 -->
     <!--
@@ -89,6 +94,7 @@
         <el-menu-item index="/settings/scheduler">定时任务</el-menu-item>
         <el-menu-item index="/settings/data-quality">数据质量管理</el-menu-item>
         <el-menu-item index="/settings/trading-calendar">交易日历</el-menu-item>
+        <el-menu-item index="/settings/auxiliary-data">辅助行情数据</el-menu-item>
         <el-menu-item index="/settings/usage">使用统计</el-menu-item>
       </el-sub-menu>
     </el-sub-menu>
