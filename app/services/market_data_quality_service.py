@@ -415,10 +415,12 @@ class MarketDataQualityService:
         for issue in issues:
             issue["checked_at"] = now
         # 分批写入，避免单次请求过大
+        # 注意：insert_many 会就地向文档写入 _id(ObjectId)，而 issues 同时也是
+        # 返回给前端的 samples，直接在原对象上写入会导致 JSON 序列化失败，故写入副本。
         batch_size = 500
         total = 0
         for i in range(0, len(issues), batch_size):
-            batch = issues[i : i + batch_size]
+            batch = [dict(issue) for issue in issues[i : i + batch_size]]
             result = await self.issues.insert_many(batch)
             total += len(result.inserted_ids)
         return total

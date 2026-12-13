@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List
 
 import pytest
@@ -297,6 +298,28 @@ async def test_quality_issue_type_filter():
         period="daily", check_gaps=False, persist=False, issue_types=["ohlc_logic"]
     )
     assert set(result["by_type"].keys()) == {"ohlc_logic"}
+
+
+@pytest.mark.asyncio
+async def test_quality_persist_does_not_pollute_result_samples():
+    """insert_many 会向文档注入 _id(ObjectId)，返回值里的 samples 不能被污染（否则 JSON 序列化 500）"""
+    from bson import ObjectId
+
+    class _MutatingCollection(_FakeCollection):
+        async def insert_many(self, docs):
+            for doc in docs:
+                doc.setdefault("_id", ObjectId())
+            return await super().insert_many(docs)
+
+    service = _quality_service([_bar(high=9.0)])
+    service.issues = _MutatingCollection()
+    result = await service.check(period="daily", check_gaps=False, persist=True)
+
+    assert result["total_issues"] >= 1
+    for sample in result["samples"]:
+        assert "_id" not in sample
+    # 返回结果必须可被 JSON 序列化
+    json.dumps(result, ensure_ascii=False, default=str)
 
 
 # --------------------------------------------------------------------- #
