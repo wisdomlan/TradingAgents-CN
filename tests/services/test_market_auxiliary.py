@@ -188,14 +188,33 @@ async def test_bulk_upsert_empty(service):
 
 
 @pytest.mark.asyncio
-async def test_sync_without_api_returns_error(service, monkeypatch):
+async def test_tushare_path_without_api_returns_error(service, monkeypatch):
+    """只走 Tushare 时，没有 api 应返回失败。"""
     async def no_api():
         return None
 
     monkeypatch.setattr(service, "_api", no_api)
-    result = await service.sync_index_quotes()
+    result = await service._tushare_index_quotes(None, None, None)
     assert result["success"] is False
     assert "Tushare" in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_sync_all_sources_unavailable(service, monkeypatch):
+    """AKShare 取数为空且 Tushare 不可用 -> 整体失败。"""
+    from app.services import auxiliary_akshare_source as ak_src
+
+    async def ak_empty(index_codes, start_date, end_date):
+        return ak_src.SourceResult()
+
+    async def no_api():
+        return None
+
+    monkeypatch.setattr(ak_src, "index_quotes", ak_empty)
+    monkeypatch.setattr(service, "_api", no_api)
+    result = await service.sync_index_quotes()
+    assert result["success"] is False
+    assert [a["source"] for a in result["attempts"]] == ["akshare", "tushare"]
 
 
 @pytest.mark.asyncio

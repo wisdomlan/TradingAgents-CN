@@ -83,7 +83,7 @@
                 type="info"
                 :closable="false"
                 show-icon
-                title="同步依赖 Tushare Token 与对应接口权限；无权限时会在提示中返回失败原因。"
+                title="默认优先使用 AKShare（免费，无需 Token）；失败时自动回退到 Tushare（需 Token 与接口权限）。"
               />
 
               <el-button type="primary" :loading="syncing" style="width: 100%" @click="syncData">
@@ -155,6 +155,7 @@ interface DatasetStatus {
   label: string
   records: number
   error?: string
+  source_priority?: string[]
 }
 
 const BASE = '/api/quant-data/auxiliary'
@@ -223,7 +224,8 @@ const syncData = async () => {
     }
     const res = await ApiClient.post<any>(`${BASE}/sync`, payload)
     const data = res.data || {}
-    ElMessage.success(`同步完成，更新 ${data.upserted ?? data.detail_upserted ?? 0} 条`)
+    const source = data.source ? `（数据源：${data.source}）` : ''
+    ElMessage.success(`同步完成，更新 ${data.upserted ?? data.detail_upserted ?? 0} 条${source}`)
     await loadStatus()
   } catch (e) {
     console.error(e)

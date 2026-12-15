@@ -26,9 +26,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, List, Optional, Sequence
+import os
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.core.database import get_mongo_db
+from app.services import auxiliary_akshare_source
+from app.services.auxiliary_akshare_source import SourceResult
 from app.utils.market_time import normalize_trade_date, to_compact_date
 from app.utils.timezone import now_tz
 
@@ -61,6 +64,22 @@ DATASET_LABELS = {
     "convertible_quotes": "可转债行情",
     "repo_quotes": "国债逆回购",
 }
+
+# 数据源优先级：可用环境变量 AUXILIARY_SOURCE_PRIORITY 覆盖，
+# 例如 "akshare,tushare"（默认）或 "tushare"（只用 Tushare）。
+# AKShare 免费无需 token；Tushare 需要有效 token 与接口权限。
+DEFAULT_SOURCE_PRIORITY = ("akshare", "tushare")
+SUPPORTED_SOURCES = ("akshare", "tushare")
+
+
+def _source_priority() -> Tuple[str, ...]:
+    raw = os.getenv("AUXILIARY_SOURCE_PRIORITY", "")
+    if not raw.strip():
+        return DEFAULT_SOURCE_PRIORITY
+    items = tuple(
+        item.strip().lower() for item in raw.split(",") if item.strip().lower() in SUPPORTED_SOURCES
+    )
+    return items or DEFAULT_SOURCE_PRIORITY
 
 
 def _num(value) -> Optional[float]:
@@ -185,6 +204,71 @@ class MarketAuxiliaryDataService:
         return result.upserted_count + result.modified_count
 
     # ------------------------------------------------------------------ #
+    # 数据源调度
+    # ------------------------------------------------------------------ #
+    async def _sync_with_sources(
+        self,
+        dataset: str,
+        handlers: Dict[str, Callable[[], Any]],
+    ) -> Dict[str, Any]:
+        """按 AUXILIARY_SOURCE_PRIORITY 依次尝试各数据源，成功即返回。
+
+        handlers: {"akshare": async () -> result, "tushare": async () -> result}
+        返回的 result 会附加 source / attempts 字段，便于前端与日志定位。
+        """
+        attempts: List[Dict[str, Any]] = []
+        clean_fallback: Optional[Dict[str, Any]] = None
+
+        for source in _source_priority():
+            handler = handlers.get(source)
+            if handler is None:
+                continue
+            try:
+                result = await handler()
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"⚠️ [{dataset}] 数据源 {source} 同步异常: {e}")
+                attempts.append({"source": source, "success": False, "message": str(e)})
+                continue
+
+            upserted = int(result.get("upserted") or 0) + int(result.get("detail_upserted") or 0)
+            failed = result.get("failed") or []
+            attempts.append(
+                {
+                    "source": source,
+                    "success": bool(result.get("success")),
+                    "upserted": upserted,
+                    "failed_count": len(failed),
+                    "message": result.get("message"),
+                }
+            )
+
+            if result.get("success") and upserted > 0:
+                result["source"] = source
+                result["attempts"] = attempts
+                return result
+
+            # 没有写入但也没有失败：可能是非交易日，先留着作为兜底，继续尝试下一个源
+            if result.get("success") and not failed and clean_fallback is None:
+                clean_fallback = {**result, "source": source}
+
+        # 只有当没有任何数据源报错时，才把「成功但没有数据」当作非交易日一类的正常空结果
+        has_failure = any(a.get("success") is False for a in attempts)
+        if clean_fallback is not None and not has_failure:
+            clean_fallback["attempts"] = attempts
+            return clean_fallback
+
+        messages = "；".join(
+            f"{a['source']}: {a.get('message') or a.get('failed_count', 0)} 个标的失败"
+            for a in attempts
+        )
+        return {
+            "success": False,
+            "dataset": dataset,
+            "message": messages or "所有数据源均不可用",
+            "attempts": attempts,
+        }
+
+    # ------------------------------------------------------------------ #
     # 指数行情
     # ------------------------------------------------------------------ #
     async def sync_index_quotes(
@@ -193,7 +277,49 @@ class MarketAuxiliaryDataService:
         start_date=None,
         end_date=None,
     ) -> Dict[str, Any]:
-        """同步指数日线（默认上证/深证/创业板/沪深300 等）。"""
+        """同步指数日线（默认上证/深证/创业板/沪深300 等）。
+
+        数据源按 AUXILIARY_SOURCE_PRIORITY 依次尝试（默认 akshare → tushare）。
+        """
+        return await self._sync_with_sources(
+            "index_quotes",
+            {
+                "akshare": lambda: self._akshare_index_quotes(index_codes, start_date, end_date),
+                "tushare": lambda: self._tushare_index_quotes(index_codes, start_date, end_date),
+            },
+        )
+
+    async def _akshare_index_quotes(
+        self, index_codes: Optional[Sequence[str]], start_date, end_date
+    ) -> Dict[str, Any]:
+        from app.services.market_reference_service import COMMON_INDEXES
+
+        if self.db is None:
+            await self.initialize()
+
+        codes = list(index_codes or COMMON_INDEXES.keys())
+        start = to_compact_date(normalize_trade_date(start_date) or "2005-01-01")
+        end = to_compact_date(normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d"))
+
+        res: SourceResult = await auxiliary_akshare_source.index_quotes(codes, start, end)
+        total = await self._bulk_upsert("index_quotes", self._index_quote_doc, res.df)
+
+        if total == 0 and res.failed:
+            return {
+                "success": False,
+                "dataset": "index_quotes",
+                "message": f"AKShare 指数行情全部失败: {res.errors[:3]}",
+                "failed": res.failed,
+            }
+        return {
+            "success": True, "dataset": "index_quotes", "provider": "akshare",
+            "indexes": len(codes), "upserted": total, "failed": res.failed,
+            "start_date": start, "end_date": end,
+        }
+
+    async def _tushare_index_quotes(
+        self, index_codes: Optional[Sequence[str]], start_date, end_date
+    ) -> Dict[str, Any]:
         from app.services.market_reference_service import COMMON_INDEXES
 
         api = await self._api()
@@ -214,7 +340,7 @@ class MarketAuxiliaryDataService:
                 failed.append(code)
 
         return {
-            "success": True, "dataset": "index_quotes", "source": "tushare",
+            "success": True, "dataset": "index_quotes", "provider": "tushare",
             "indexes": len(codes), "upserted": total, "failed": failed,
             "start_date": start, "end_date": end,
         }
@@ -239,7 +365,7 @@ class MarketAuxiliaryDataService:
                 "pct_chg": _num(row.get("pct_chg")),
                 "volume": _num(row.get("vol")),
                 "amount": _num(row.get("amount")),
-                "source": "tushare",
+                "source": row.get("source") or "tushare",
             },
         )
 
@@ -247,7 +373,36 @@ class MarketAuxiliaryDataService:
     # 概念板块
     # ------------------------------------------------------------------ #
     async def sync_concepts(self, use_ths: bool = True) -> Dict[str, Any]:
-        """同步概念板块列表（优先同花顺 ths_index，失败回退 Tushare concept）。"""
+        """同步概念板块列表（按数据源优先级，AKShare 用同花顺板块名，Tushare 用 ths_index/concept）。"""
+        return await self._sync_with_sources(
+            "concepts",
+            {
+                "akshare": self._akshare_concepts,
+                "tushare": lambda: self._tushare_concepts(use_ths),
+            },
+        )
+
+    async def _akshare_concepts(self) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+
+        res: SourceResult = await auxiliary_akshare_source.concepts()
+
+        def builder(row):
+            code = row.get("code")
+            name = row.get("name")
+            if not code or not name:
+                return None
+            return (
+                {"concept_code": str(code)},
+                {"concept_code": str(code), "name": name, "source": "akshare.ths_index"},
+            )
+
+        saved = await self._bulk_upsert("concepts", builder, res.df)
+        return {"success": True, "dataset": "concepts", "provider": "akshare",
+                "source": "akshare.ths_index", "upserted": saved}
+
+    async def _tushare_concepts(self, use_ths: bool = True) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "concepts", "message": "Tushare 未配置或不可用"}
@@ -280,12 +435,73 @@ class MarketAuxiliaryDataService:
             )
 
         saved = await self._bulk_upsert("concepts", builder, df)
-        return {"success": True, "dataset": "concepts", "source": source, "upserted": saved}
+        return {"success": True, "dataset": "concepts", "provider": "tushare",
+                "source": source, "upserted": saved}
 
     async def sync_concept_members(
         self, concept_codes: Optional[Sequence[str]] = None, limit_concepts: int = 200
     ) -> Dict[str, Any]:
-        """同步概念成分股。"""
+        """同步概念成分股（按数据源优先级）。"""
+        return await self._sync_with_sources(
+            "concept_members",
+            {
+                "akshare": lambda: self._akshare_concept_members(concept_codes, limit_concepts),
+                "tushare": lambda: self._tushare_concept_members(concept_codes, limit_concepts),
+            },
+        )
+
+    async def _concept_docs(self, concept_codes: Optional[Sequence[str]], limit: int) -> List[Dict[str, Any]]:
+        if self.db is None:
+            await self.initialize()
+        projection = {"concept_code": 1, "name": 1, "_id": 0}
+        if concept_codes:
+            cursor = self._collections["concepts"].find(
+                {"concept_code": {"$in": list(concept_codes)}}, projection
+            ).limit(limit)
+        else:
+            cursor = self._collections["concepts"].find({}, projection).limit(limit)
+        return [doc async for doc in cursor]
+
+    async def _akshare_concept_members(
+        self, concept_codes: Optional[Sequence[str]], limit_concepts: int
+    ) -> Dict[str, Any]:
+        docs = await self._concept_docs(concept_codes, limit_concepts)
+        trade_date = now_tz().strftime("%Y-%m-%d")
+        res: SourceResult = await auxiliary_akshare_source.concept_members(
+            docs, trade_date, limit_concepts
+        )
+
+        def builder(row):
+            symbol = _symbol_of(row.get("con_code"))
+            if not symbol:
+                return None
+            return (
+                {"concept_code": row.get("concept_code"), "symbol": symbol, "trade_date": trade_date},
+                {
+                    "concept_code": row.get("concept_code"),
+                    "symbol": symbol,
+                    "stock_name": row.get("name"),
+                    "trade_date": trade_date,
+                    "source": "akshare",
+                },
+            )
+
+        total = await self._bulk_upsert("concept_members", builder, res.df)
+        if total == 0 and res.failed:
+            return {
+                "success": False, "dataset": "concept_members",
+                "message": f"AKShare 概念成分全部失败: {res.errors[:3]}",
+                "failed": res.failed[:50],
+            }
+        return {
+            "success": True, "dataset": "concept_members", "provider": "akshare",
+            "concepts": len(docs), "upserted": total,
+            "failed_count": len(res.failed), "failed": res.failed[:50],
+        }
+
+    async def _tushare_concept_members(
+        self, concept_codes: Optional[Sequence[str]], limit_concepts: int
+    ) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "concept_members", "message": "Tushare 未配置或不可用"}
@@ -328,15 +544,50 @@ class MarketAuxiliaryDataService:
                 failed.append(code)
 
         return {
-            "success": True, "dataset": "concept_members", "concepts": len(codes),
-            "upserted": total, "failed_count": len(failed), "failed": failed[:50],
+            "success": True, "dataset": "concept_members", "provider": "tushare",
+            "concepts": len(codes), "upserted": total,
+            "failed_count": len(failed), "failed": failed[:50],
         }
 
     # ------------------------------------------------------------------ #
     # 两融 / 北向
     # ------------------------------------------------------------------ #
     async def sync_margin(self, start_date=None, end_date=None, detail: bool = False) -> Dict[str, Any]:
-        """同步两融余额（margin）与可选的标的明细（margin_detail）。"""
+        """同步两融余额（margin）与可选的标的明细（margin_detail），按数据源优先级。"""
+        return await self._sync_with_sources(
+            "margin_summary",
+            {
+                "akshare": lambda: self._akshare_margin(start_date, end_date, detail),
+                "tushare": lambda: self._tushare_margin(start_date, end_date, detail),
+            },
+        )
+
+    async def _akshare_margin(self, start_date, end_date, detail: bool) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+        start = to_compact_date(normalize_trade_date(start_date) or "2010-03-31")
+        end = to_compact_date(normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d"))
+
+        res: SourceResult = await auxiliary_akshare_source.margin(start, end)
+        saved = await self._bulk_upsert("margin_summary", self._margin_doc, res.df)
+
+        detail_saved = 0
+        if detail:
+            detail_res = await auxiliary_akshare_source.margin_detail(start, end)
+            detail_saved = await self._bulk_upsert("margin_detail", self._margin_detail_doc, detail_res.df)
+
+        if saved == 0 and res.errors:
+            return {
+                "success": False, "dataset": "margin_summary",
+                "message": f"AKShare 两融全部失败: {res.errors[:3]}",
+            }
+        return {
+            "success": True, "dataset": "margin_summary", "provider": "akshare",
+            "upserted": saved, "detail_upserted": detail_saved,
+            "start_date": start, "end_date": end,
+        }
+
+    async def _tushare_margin(self, start_date, end_date, detail: bool) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "margin_summary", "message": "Tushare 未配置或不可用"}
@@ -353,7 +604,7 @@ class MarketAuxiliaryDataService:
             detail_saved = await self._bulk_upsert("margin_detail", self._margin_detail_doc, df_detail)
 
         return {
-            "success": True, "dataset": "margin_summary", "source": "tushare",
+            "success": True, "dataset": "margin_summary", "provider": "tushare",
             "upserted": saved, "detail_upserted": detail_saved,
             "start_date": start, "end_date": end,
         }
@@ -374,7 +625,7 @@ class MarketAuxiliaryDataService:
                 "rqye": _num(row.get("rqye")),
                 "rqmcl": _num(row.get("rqmcl")),
                 "rzrqye": _num(row.get("rzrqye")),
-                "source": "tushare",
+                "source": row.get("source") or "tushare",
             },
         )
 
@@ -393,12 +644,59 @@ class MarketAuxiliaryDataService:
                 "rqye": _num(row.get("rqye")),
                 "rzrqye": _num(row.get("rzrqye")),
                 "rzmre": _num(row.get("rzmre")),
-                "source": "tushare",
+                "source": row.get("source") or "tushare",
             },
         )
 
     async def sync_northbound(self, start_date=None, end_date=None) -> Dict[str, Any]:
-        """同步北向资金（沪深股通成交净流入）。"""
+        """同步北向资金（沪深股通成交净流入），按数据源优先级。"""
+        return await self._sync_with_sources(
+            "northbound",
+            {
+                "akshare": lambda: self._akshare_northbound(start_date, end_date),
+                "tushare": lambda: self._tushare_northbound(start_date, end_date),
+            },
+        )
+
+    def _northbound_doc(self, row, source: str):
+        trade_date = normalize_trade_date(row.get("trade_date"))
+        if not trade_date:
+            return None
+        return (
+            {"trade_date": trade_date},
+            {
+                "trade_date": trade_date,
+                "ggt_ss": _num(row.get("ggt_ss")),
+                "ggt_sz": _num(row.get("ggt_sz")),
+                "hgt": _num(row.get("hgt")),
+                "sgt": _num(row.get("sgt")),
+                "north_money": _num(row.get("north_money")),
+                "south_money": _num(row.get("south_money")),
+                "source": source,
+            },
+        )
+
+    async def _akshare_northbound(self, start_date, end_date) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+        start = normalize_trade_date(start_date) or "2014-11-17"
+        end = normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d")
+
+        res: SourceResult = await auxiliary_akshare_source.northbound(start, end)
+        saved = await self._bulk_upsert(
+            "northbound", lambda row: self._northbound_doc(row, "akshare"), res.df
+        )
+        if saved == 0 and res.errors:
+            return {
+                "success": False, "dataset": "northbound",
+                "message": f"AKShare 北向资金全部失败: {res.errors[:3]}",
+            }
+        return {
+            "success": True, "dataset": "northbound", "provider": "akshare",
+            "upserted": saved, "start_date": start, "end_date": end,
+        }
+
+    async def _tushare_northbound(self, start_date, end_date) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "northbound", "message": "Tushare 未配置或不可用"}
@@ -407,133 +705,202 @@ class MarketAuxiliaryDataService:
         end = to_compact_date(normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d"))
         df = await asyncio.to_thread(api.moneyflow_hsgt, start_date=start, end_date=end)
 
-        def builder(row):
-            trade_date = normalize_trade_date(row.get("trade_date"))
-            if not trade_date:
-                return None
-            return (
-                {"trade_date": trade_date},
-                {
-                    "trade_date": trade_date,
-                    "ggt_ss": _num(row.get("ggt_ss")),
-                    "ggt_sz": _num(row.get("ggt_sz")),
-                    "hgt": _num(row.get("hgt")),
-                    "sgt": _num(row.get("sgt")),
-                    "north_money": _num(row.get("north_money")),
-                    "south_money": _num(row.get("south_money")),
-                    "source": "tushare",
-                },
-            )
-
-        saved = await self._bulk_upsert("northbound", builder, df)
-        return {"success": True, "dataset": "northbound", "source": "tushare",
+        saved = await self._bulk_upsert(
+            "northbound", lambda row: self._northbound_doc(row, "tushare"), df
+        )
+        return {"success": True, "dataset": "northbound", "provider": "tushare",
                 "upserted": saved, "start_date": start, "end_date": end}
 
     # ------------------------------------------------------------------ #
     # ETF / 可转债 / 逆回购
     # ------------------------------------------------------------------ #
     async def sync_etf(self, start_date=None, end_date=None, quote: bool = True) -> Dict[str, Any]:
-        """同步 ETF 基础信息与行情。"""
+        """同步 ETF 基础信息与行情（按数据源优先级）。"""
+        return await self._sync_with_sources(
+            "etf_basics",
+            {
+                "akshare": lambda: self._akshare_etf(start_date, end_date, quote),
+                "tushare": lambda: self._tushare_etf(start_date, end_date, quote),
+            },
+        )
+
+    def _etf_basics_doc(self, row, source: str):
+        ts_code = row.get("ts_code")
+        symbol = _symbol_of(ts_code)
+        if not symbol:
+            return None
+        return (
+            {"symbol": symbol},
+            {
+                "symbol": symbol,
+                "ts_code": str(ts_code),
+                "name": row.get("name"),
+                "management": row.get("management"),
+                "fund_type": row.get("fund_type"),
+                "found_date": normalize_trade_date(row.get("found_date")),
+                "list_date": normalize_trade_date(row.get("list_date")),
+                "delist_date": normalize_trade_date(row.get("delist_date")),
+                "status": row.get("status"),
+                "source": source,
+            },
+        )
+
+    async def _codes_from(self, collection_key: str, limit: int = 50) -> List[str]:
+        if self.db is None:
+            return []
+        cursor = self._collections[collection_key].find({}, {"ts_code": 1, "_id": 0}).limit(limit)
+        return [doc["ts_code"] async for doc in cursor if doc.get("ts_code")]
+
+    async def _akshare_etf(self, start_date, end_date, quote: bool) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+
+        res: SourceResult = await auxiliary_akshare_source.etf_basics()
+        basics = await self._bulk_upsert(
+            "etf_basics", lambda row: self._etf_basics_doc(row, "akshare"), res.df
+        )
+
+        quotes = 0
+        if quote:
+            start = normalize_trade_date(start_date) or now_tz().strftime("%Y-%m-%d")
+            end = normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d")
+            codes = await self._codes_from("etf_basics")
+            qres: SourceResult = await auxiliary_akshare_source.etf_quotes(codes, start, end)
+            quotes = await self._bulk_upsert("etf_quotes", self._quote_doc_builder("etf_quotes"), qres.df)
+
+        if basics == 0 and res.empty:
+            return {"success": False, "dataset": "etf_basics", "message": "AKShare ETF 列表为空"}
+        return {"success": True, "dataset": "etf_basics", "provider": "akshare",
+                "upserted": basics, "quote_upserted": quotes}
+
+    async def _tushare_etf(self, start_date, end_date, quote: bool) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "etf_basics", "message": "Tushare 未配置或不可用"}
 
         df = await asyncio.to_thread(api.fund_basic, market="E")
-
-        def builder(row):
-            ts_code = row.get("ts_code")
-            symbol = _symbol_of(ts_code)
-            if not symbol:
-                return None
-            return (
-                {"symbol": symbol},
-                {
-                    "symbol": symbol,
-                    "ts_code": str(ts_code),
-                    "name": row.get("name"),
-                    "management": row.get("management"),
-                    "fund_type": row.get("fund_type"),
-                    "found_date": normalize_trade_date(row.get("found_date")),
-                    "list_date": normalize_trade_date(row.get("list_date")),
-                    "delist_date": normalize_trade_date(row.get("delist_date")),
-                    "status": row.get("status"),
-                    "source": "tushare",
-                },
-            )
-
-        basics = await self._bulk_upsert("etf_basics", builder, df)
+        basics = await self._bulk_upsert(
+            "etf_basics", lambda row: self._etf_basics_doc(row, "tushare"), df
+        )
 
         quotes = 0
         if quote:
             start = to_compact_date(normalize_trade_date(start_date) or now_tz().strftime("%Y-%m-%d"))
             end = to_compact_date(normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d"))
-            codes = []
-            if self.db is not None:
-                cursor = self._collections["etf_basics"].find({}, {"ts_code": 1, "_id": 0}).limit(50)
-                codes = [doc["ts_code"] async for doc in cursor if doc.get("ts_code")]
-            for code in codes:
+            for code in await self._codes_from("etf_basics"):
                 try:
                     df_q = await asyncio.to_thread(api.fund_daily, ts_code=code, start_date=start, end_date=end)
                     quotes += await self._bulk_upsert("etf_quotes", self._quote_doc_builder("etf_quotes"), df_q)
                 except Exception as e:
                     logger.debug(f"ETF {code} 行情失败: {e}")
 
-        return {"success": True, "dataset": "etf_basics", "source": "tushare",
+        return {"success": True, "dataset": "etf_basics", "provider": "tushare",
                 "upserted": basics, "quote_upserted": quotes}
 
     async def sync_convertible(self, start_date=None, end_date=None, quote: bool = True) -> Dict[str, Any]:
-        """同步可转债基础信息与行情。"""
+        """同步可转债基础信息与行情（按数据源优先级）。"""
+        return await self._sync_with_sources(
+            "convertible_basics",
+            {
+                "akshare": lambda: self._akshare_convertible(start_date, end_date, quote),
+                "tushare": lambda: self._tushare_convertible(start_date, end_date, quote),
+            },
+        )
+
+    def _cb_basics_doc(self, row, source: str):
+        ts_code = row.get("ts_code")
+        symbol = _symbol_of(ts_code)
+        if not symbol:
+            return None
+        return (
+            {"symbol": symbol},
+            {
+                "symbol": symbol,
+                "ts_code": str(ts_code),
+                "bond_short_name": row.get("bond_short_name"),
+                "stock_code": _symbol_of(row.get("stk_code")),
+                "stock_name": row.get("stk_name"),
+                "list_date": normalize_trade_date(row.get("list_date")),
+                "delist_date": normalize_trade_date(row.get("delist_date")),
+                "maturity_date": normalize_trade_date(row.get("maturity_date")),
+                "par": _num(row.get("par")),
+                "issue_size": _num(row.get("issue_size")),
+                "value_date": normalize_trade_date(row.get("value_date")),
+                "source": source,
+            },
+        )
+
+    async def _akshare_convertible(self, start_date, end_date, quote: bool) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+
+        res: SourceResult = await auxiliary_akshare_source.convertible_basics()
+        basics = await self._bulk_upsert(
+            "cb_basics", lambda row: self._cb_basics_doc(row, "akshare"), res.df
+        )
+
+        quotes = 0
+        if quote:
+            start = normalize_trade_date(start_date) or now_tz().strftime("%Y-%m-%d")
+            end = normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d")
+            codes = await self._codes_from("cb_basics")
+            qres: SourceResult = await auxiliary_akshare_source.convertible_quotes(codes, start, end)
+            quotes = await self._bulk_upsert("cb_quotes", self._quote_doc_builder("cb_quotes"), qres.df)
+
+        if basics == 0 and res.empty:
+            return {"success": False, "dataset": "convertible_basics", "message": "AKShare 可转债列表为空"}
+        return {"success": True, "dataset": "convertible_basics", "provider": "akshare",
+                "upserted": basics, "quote_upserted": quotes}
+
+    async def _tushare_convertible(self, start_date, end_date, quote: bool) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "convertible_basics", "message": "Tushare 未配置或不可用"}
 
         df = await asyncio.to_thread(api.cb_basic)
-
-        def builder(row):
-            ts_code = row.get("ts_code")
-            symbol = _symbol_of(ts_code)
-            if not symbol:
-                return None
-            return (
-                {"symbol": symbol},
-                {
-                    "symbol": symbol,
-                    "ts_code": str(ts_code),
-                    "bond_short_name": row.get("bond_short_name"),
-                    "stock_code": _symbol_of(row.get("stk_code")),
-                    "stock_name": row.get("stk_name"),
-                    "list_date": normalize_trade_date(row.get("list_date")),
-                    "delist_date": normalize_trade_date(row.get("delist_date")),
-                    "maturity_date": normalize_trade_date(row.get("maturity_date")),
-                    "par": _num(row.get("par")),
-                    "issue_size": _num(row.get("issue_size")),
-                    "value_date": normalize_trade_date(row.get("value_date")),
-                    "source": "tushare",
-                },
-            )
-
-        basics = await self._bulk_upsert("cb_basics", builder, df)
+        basics = await self._bulk_upsert(
+            "cb_basics", lambda row: self._cb_basics_doc(row, "tushare"), df
+        )
 
         quotes = 0
         if quote:
             start = to_compact_date(normalize_trade_date(start_date) or now_tz().strftime("%Y-%m-%d"))
             end = to_compact_date(normalize_trade_date(end_date) or now_tz().strftime("%Y-%m-%d"))
-            codes = []
-            if self.db is not None:
-                cursor = self._collections["cb_basics"].find({}, {"ts_code": 1, "_id": 0}).limit(50)
-                codes = [doc["ts_code"] async for doc in cursor if doc.get("ts_code")]
-            for code in codes:
+            for code in await self._codes_from("cb_basics"):
                 try:
                     df_q = await asyncio.to_thread(api.cb_daily, ts_code=code, start_date=start, end_date=end)
                     quotes += await self._bulk_upsert("cb_quotes", self._quote_doc_builder("cb_quotes"), df_q)
                 except Exception as e:
                     logger.debug(f"可转债 {code} 行情失败: {e}")
 
-        return {"success": True, "dataset": "convertible_basics", "source": "tushare",
+        return {"success": True, "dataset": "convertible_basics", "provider": "tushare",
                 "upserted": basics, "quote_upserted": quotes}
 
     async def sync_repo(self, trade_date=None) -> Dict[str, Any]:
-        """同步国债逆回购行情（repo_daily）。"""
+        """同步国债逆回购行情（按数据源优先级）。"""
+        return await self._sync_with_sources(
+            "repo_quotes",
+            {
+                "akshare": lambda: self._akshare_repo(trade_date),
+                "tushare": lambda: self._tushare_repo(trade_date),
+            },
+        )
+
+    async def _akshare_repo(self, trade_date) -> Dict[str, Any]:
+        if self.db is None:
+            await self.initialize()
+        target = normalize_trade_date(trade_date) or now_tz().strftime("%Y-%m-%d")
+        res: SourceResult = await auxiliary_akshare_source.repo(target)
+        saved = await self._bulk_upsert("repo_quotes", self._quote_doc_builder("repo_quotes"), res.df)
+        if saved == 0 and res.errors:
+            return {
+                "success": False, "dataset": "repo_quotes",
+                "message": f"AKShare 逆回购全部失败: {res.errors[:3]}",
+            }
+        return {"success": True, "dataset": "repo_quotes", "provider": "akshare",
+                "upserted": saved, "trade_date": target}
+
+    async def _tushare_repo(self, trade_date) -> Dict[str, Any]:
         api = await self._api()
         if api is None:
             return {"success": False, "dataset": "repo_quotes", "message": "Tushare 未配置或不可用"}
@@ -541,7 +908,7 @@ class MarketAuxiliaryDataService:
         d = to_compact_date(normalize_trade_date(trade_date) or now_tz().strftime("%Y-%m-%d"))
         df = await asyncio.to_thread(api.repo_daily, trade_date=d)
         saved = await self._bulk_upsert("repo_quotes", self._quote_doc_builder("repo_quotes"), df)
-        return {"success": True, "dataset": "repo_quotes", "source": "tushare",
+        return {"success": True, "dataset": "repo_quotes", "provider": "tushare",
                 "upserted": saved, "trade_date": d}
 
     def _quote_doc_builder(self, collection_key: str):
@@ -568,7 +935,7 @@ class MarketAuxiliaryDataService:
                     "pct_chg": _num(row.get("pct_chg")),
                     "volume": _num(row.get("vol")),
                     "amount": _num(row.get("amount")),
-                    "source": "tushare",
+                    "source": row.get("source") or "tushare",
                 },
             )
 
@@ -609,18 +976,23 @@ class MarketAuxiliaryDataService:
         return await cursor.to_list(length=limit)
 
     async def get_status(self) -> Dict[str, Any]:
-        """各数据集记录数"""
+        """各数据集记录数（附当前数据源优先级）"""
         if self.db is None:
             await self.initialize()
+        priority = list(_source_priority())
         status: Dict[str, Any] = {}
         for key in DATASET_LABELS:
             try:
                 status[key] = {
                     "label": DATASET_LABELS[key],
                     "records": await self._collections[key].count_documents({}),
+                    "source_priority": priority,
                 }
             except Exception as e:
-                status[key] = {"label": DATASET_LABELS[key], "records": 0, "error": str(e)}
+                status[key] = {
+                    "label": DATASET_LABELS[key], "records": 0, "error": str(e),
+                    "source_priority": priority,
+                }
         return status
 
 
