@@ -212,6 +212,11 @@ class Settings(BaseSettings):
     SYNC_STOCK_BASICS_CRON: str = Field(default="")
     # 若未提供 CRON，则使用简单时间字符串 "HH:MM"（24小时制）
     SYNC_STOCK_BASICS_TIME: str = Field(default="06:30")
+    # 行情数据质量监控（扫描异常 -> 告警 -> 自动修正）
+    MARKET_DATA_MONITOR_ENABLED: bool = Field(default=True)
+    MARKET_DATA_MONITOR_CRON: str = Field(default="30 18 * * *")
+    MARKET_DATA_MONITOR_LIMIT: int = Field(default=20000)
+    MARKET_DATA_MONITOR_AUTO_REPAIR: bool = Field(default=True)
     # 时区
     TIMEZONE: str = Field(default="Asia/Shanghai")
 

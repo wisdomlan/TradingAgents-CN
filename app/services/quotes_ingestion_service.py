@@ -509,7 +509,7 @@ class QuotesIngestionService:
         try:
             manager = DataSourceManager()
             # 使用近实时快照作为兜底，休市期返回的即为最后收盘数据
-            quotes_map, source = manager.get_realtime_quotes_with_fallback()
+            quotes_map, source = await manager.get_realtime_quotes_with_fallback()
             if not quotes_map:
                 logger.warning("backfill: 未获取到行情数据，跳过")
                 return

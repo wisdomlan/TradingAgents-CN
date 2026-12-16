@@ -20,6 +20,7 @@ setuptools
 akshare>=1.17.86
 tushare
 baostock
+adata>=2.9.5
 finnhub-python
 parsel
 requests

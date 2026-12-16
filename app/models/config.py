@@ -161,6 +161,7 @@ class DataSourceType(str, Enum):
     TUSHARE = "tushare"
     AKSHARE = "akshare"
     BAOSTOCK = "baostock"
+    ADATA = "adata"
 
     # 美股数据源
     FINNHUB = "finnhub"

@@ -35,7 +35,25 @@
           </div>
         </template>
         <el-form :model="form" label-width="96px" class="check-form">
-          <el-row :gutter="16">
+          <el-row :gutter="16">            <el-col :md="12" :sm="24">
+              <el-form-item label="扫描模式">
+                <el-switch v-model="form.autoRepair" active-text="自动告警并修正" inactive-text="仅检查" />
+              </el-form-item>
+            </el-col>
+            <el-col :md="12" :sm="24">
+              <el-form-item label="备用源">
+                <el-select
+                  v-model="form.repairSources"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  placeholder="默认按配置的优先级"
+                  style="width: 100%"
+                >
+                  <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+                </el-select>
+              </el-form-item>
+            </el-col>
             <el-col :md="12" :sm="24">
               <el-form-item label="股票代码">
                 <el-input
@@ -170,6 +188,97 @@
         </el-col>
       </el-row>
 
+      <!-- 告警与修正闭环 -->
+      <el-card shadow="never" class="section-card">
+        <template #header>
+          <div class="card-title">
+            <span>告警与自动修正</span>
+            <div class="table-actions">
+              <el-button size="small" :loading="loadingMonitor" @click="loadMonitorData">
+                <el-icon><Refresh /></el-icon>
+                刷新
+              </el-button>
+              <el-button size="small" type="primary" :loading="runningConsensus" @click="runConsensus">
+                <el-icon><Connection /></el-icon>
+                多源校准
+              </el-button>
+            </div>
+          </div>
+        </template>
+        <el-form :inline="true" class="filter-form">
+          <el-form-item label="校准股票">
+            <el-input v-model="consensusForm.code" placeholder="如 000001" style="width: 140px" />
+          </el-form-item>
+          <el-form-item label="校准源">
+            <el-select v-model="consensusForm.sources" multiple collapse-tags style="width: 240px">
+              <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="容差">
+            <el-input-number v-model="consensusForm.relativeTolerance" :min="0" :max="0.1" :step="0.0001" :precision="4" />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="consensusForm.alert">发现差异时告警</el-checkbox>
+            <el-checkbox v-model="consensusForm.autoRepair">自动修正</el-checkbox>
+          </el-form-item>
+        </el-form>
+
+        <el-row :gutter="16">
+          <el-col :md="12" :sm="24">
+            <div class="sub-title">质量告警</div>
+            <el-table :data="alerts" size="small" max-height="280">
+              <el-table-column prop="symbol" label="代码" width="90" />
+              <el-table-column prop="issue_type" label="问题" width="150" show-overflow-tooltip />
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <el-tag :type="alertStatusTag(row.status)" size="small">{{ alertStatusLabel(row.status) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="message" label="描述" min-width="180" show-overflow-tooltip />
+              <el-table-column label="操作" width="180" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click="acknowledgeAlert(row)">确认</el-button>
+                  <el-button link type="primary" size="small" @click="repairAlert(row)">修正</el-button>
+                  <el-button link type="info" size="small" @click="ignoreAlert(row)">忽略</el-button>
+                </template>
+              </el-table-column>
+              <template #empty><div class="empty-hint">暂无告警</div></template>
+            </el-table>
+          </el-col>
+          <el-col :md="12" :sm="24">
+            <div class="sub-title">修正任务</div>
+            <el-table :data="repairs" size="small" max-height="280">
+              <el-table-column prop="symbol" label="代码" width="90" />
+              <el-table-column prop="trade_date" label="日期" width="110" />
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag :type="repairStatusTag(row.status)" size="small">{{ repairStatusLabel(row.status) }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="triggered_by" label="触发" width="90" />
+              <el-table-column label="操作" width="120" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click="retryRepair(row)">重试</el-button>
+                </template>
+              </el-table-column>
+              <template #empty><div class="empty-hint">暂无修正任务</div></template>
+            </el-table>
+          </el-col>
+        </el-row>
+
+        <div v-if="consensusResult" class="consensus-result">
+          <el-alert
+            :title="`多源校准：${consensusResult.consensus?.status || 'unknown'}（${(consensusResult.consensus?.sources || []).join(' / ')}）`"
+            :type="consensusResult.consensus?.status === 'conflict' ? 'warning' : 'success'"
+            show-icon
+            :closable="false"
+          />
+          <span v-if="consensusResult.consensus?.difference_count">
+            发现 {{ consensusResult.consensus.difference_count }} 处差异，已记录告警
+          </span>
+        </div>
+      </el-card>
+
       <!-- 问题明细 -->
       <el-card shadow="never" class="section-card">
         <template #header>
@@ -260,7 +369,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { DataAnalysis, Delete, Refresh, Search } from '@element-plus/icons-vue'
+import { DataAnalysis, Connection, Delete, Refresh, Search } from '@element-plus/icons-vue'
 import {
   quantDataApi,
   type QualityCheckRequest,
@@ -269,6 +378,13 @@ import {
   type QualityIssueType,
   type QualityReport
 } from '@/api/quantData'
+import {
+  dataMonitorApi,
+  type MonitorAlert,
+  type RepairTask
+} from '@/api/dataMonitor'
+
+const sourceOptions = ['tushare', 'akshare', 'baostock', 'adata']
 
 const issueTypeOptions: { value: QualityIssueType; label: string; severity: 'error' | 'warning' }[] = [
   { value: 'missing_value', label: '关键字段缺失', severity: 'error' },
@@ -304,7 +420,9 @@ const form = reactive({
   limit: 20000,
   issueTypes: [] as QualityIssueType[],
   checkGaps: true,
-  persist: true
+  persist: true,
+  autoRepair: true,
+  repairSources: [] as string[]
 })
 
 const running = ref(false)
@@ -332,13 +450,28 @@ async function runCheck() {
     }
     if (form.issueTypes.length) payload.issue_types = form.issueTypes
 
+    const monitorRes = await dataMonitorApi.runCheck({
+      symbols: parseSymbols(form.symbolsText),
+      start_date: form.dateRange?.[0],
+      end_date: form.dateRange?.[1],
+      period: form.period,
+      data_source: filters.data_source || undefined,
+      limit: form.limit,
+      check_gaps: form.checkGaps,
+      auto_repair: form.autoRepair,
+      repair_sources: form.repairSources.length ? form.repairSources : undefined
+    })
+    const monitorResult: any = (monitorRes as any)?.data || {}
+    lastCheckId.value = monitorResult.check_id || ''
+
     const res = await quantDataApi.runQualityCheck(payload)
     const result: any = (res as any)?.data || {}
-    lastCheckId.value = result.check_id || ''
+    lastCheckId.value = result.check_id || lastCheckId.value
     ElMessage.success(
-      `校验完成：扫描 ${result.scanned ?? 0} 条行情，发现 ${result.total_issues ?? 0} 个问题`
+      `校验完成：扫描 ${result.scanned ?? 0} 条行情，发现 ${result.total_issues ?? 0} 个问题，` +
+      `${monitorResult.alerts_created ?? 0} 条告警，${monitorResult.repairs_succeeded ?? 0} 项自动修正成功`
     )
-    await Promise.all([loadReport(lastCheckId.value), loadIssues()])
+    await Promise.all([loadReport(lastCheckId.value), loadIssues(), loadMonitorData()])
   } catch (e: any) {
     ElMessage.error(e?.message || '执行校验失败')
   } finally {
@@ -395,7 +528,8 @@ const filters = reactive<QualityIssueQuery>({
   symbol: '',
   issue_type: '',
   severity: '',
-  check_id: ''
+  check_id: '',
+  data_source: ''
 })
 const page = reactive({ current: 1, size: 20, total: 0 })
 
@@ -467,8 +601,141 @@ async function clearIssues() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadReport(), loadIssues()])
+  await Promise.all([loadReport(), loadIssues(), loadMonitorData()])
 })
+
+// ---------------- 告警与修正 ----------------
+const alerts = ref<MonitorAlert[]>([])
+const repairs = ref<RepairTask[]>([])
+const loadingMonitor = ref(false)
+const runningConsensus = ref(false)
+const consensusResult = ref<Record<string, any> | null>(null)
+const consensusForm = reactive({
+  code: '',
+  sources: [] as string[],
+  relativeTolerance: 0.0002,
+  alert: true,
+  autoRepair: false
+})
+
+async function loadMonitorData() {
+  loadingMonitor.value = true
+  try {
+    const [alertRes, repairRes] = await Promise.all([
+      dataMonitorApi.listAlerts({ limit: 100 }),
+      dataMonitorApi.listRepairs({ limit: 100 })
+    ])
+    alerts.value = ((alertRes as any)?.data?.items || []) as MonitorAlert[]
+    repairs.value = ((repairRes as any)?.data?.items || []) as RepairTask[]
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载告警数据失败')
+  } finally {
+    loadingMonitor.value = false
+  }
+}
+
+function alertStatusLabel(status: string) {
+  const map: Record<string, string> = {
+    open: '待处理', acknowledged: '已确认', ignored: '已忽略',
+    repairing: '修正中', resolved: '已解决', repair_failed: '修正失败'
+  }
+  return map[status] || status
+}
+
+function alertStatusTag(status: string) {
+  if (status === 'resolved') return 'success'
+  if (status === 'repair_failed') return 'danger'
+  if (status === 'repairing') return 'warning'
+  return 'info'
+}
+
+function repairStatusLabel(status: string) {
+  const map: Record<string, string> = {
+    pending: '待执行', running: '执行中', success: '成功', failed: '失败'
+  }
+  return map[status] || status
+}
+
+function repairStatusTag(status: string) {
+  return status === 'success' ? 'success' : status === 'failed' ? 'danger' : 'warning'
+}
+
+async function acknowledgeAlert(row: MonitorAlert) {
+  try {
+    await dataMonitorApi.updateAlertStatus(row.alert_id, 'acknowledged')
+    ElMessage.success('告警已确认')
+    await loadMonitorData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '操作失败')
+  }
+}
+
+async function ignoreAlert(row: MonitorAlert) {
+  try {
+    await dataMonitorApi.updateAlertStatus(row.alert_id, 'ignored', '人工判断为可忽略')
+    ElMessage.success('告警已忽略')
+    await loadMonitorData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '操作失败')
+  }
+}
+
+async function repairAlert(row: MonitorAlert) {
+  try {
+    await dataMonitorApi.createRepair({
+      alert_id: row.alert_id,
+      symbol: row.symbol,
+      trade_date: row.trade_date || new Date().toISOString().slice(0, 10),
+      period: form.period,
+      preferred_sources: form.repairSources,
+      execute: true
+    })
+    ElMessage.success('修正任务已执行')
+    await loadMonitorData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '修正失败')
+  }
+}
+
+async function retryRepair(row: RepairTask) {
+  try {
+    await dataMonitorApi.executeRepair(row.task_id)
+    ElMessage.success('修正任务重试成功')
+    await loadMonitorData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '重试失败')
+  }
+}
+
+async function runConsensus() {
+  const code = consensusForm.code.trim()
+  if (!code) {
+    ElMessage.warning('请输入股票代码')
+    return
+  }
+  runningConsensus.value = true
+  try {
+    const res = await dataMonitorApi.consensus({
+      code,
+      period: 'day',
+      limit: 120,
+      sources: consensusForm.sources.length ? consensusForm.sources : undefined,
+      relative_tolerance: consensusForm.relativeTolerance,
+      alert: consensusForm.alert,
+      auto_repair: consensusForm.autoRepair
+    })
+    consensusResult.value = ((res as any)?.data || null) as Record<string, any>
+    const status = consensusResult.value?.consensus?.status
+    ElMessage[status === 'conflict' ? 'warning' : 'success'](
+      `多源校准完成：${status || 'unknown'}`
+    )
+    await loadMonitorData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '多源校准失败')
+  } finally {
+    runningConsensus.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -608,6 +875,20 @@ onMounted(async () => {
   text-align: center;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+}
+
+.sub-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.consensus-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
 }
 
 @media (max-width: 768px) {

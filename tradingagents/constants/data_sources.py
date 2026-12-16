@@ -31,6 +31,7 @@ class DataSourceCode(str, Enum):
     TUSHARE = "tushare"      # Tushare - 专业A股数据
     AKSHARE = "akshare"      # AKShare - 开源金融数据（A股+港股）
     BAOSTOCK = "baostock"    # BaoStock - 免费A股数据
+    ADATA = "adata"          # AData - 免费开源A股行情聚合
     
     # ==================== 美股数据源 ====================
     YFINANCE = "yfinance"         # yfinance - Yahoo Finance Python库
@@ -130,6 +131,21 @@ DATA_SOURCE_REGISTRY: Dict[str, DataSourceInfo] = {
         official_website="http://baostock.com",
         documentation_url="http://baostock.com/baostock/index.php/Python_API%E6%96%87%E6%A1%A3",
         features=["历史行情", "财务数据", "完全免费", "数据稳定"],
+    ),
+    
+    # AData
+    DataSourceCode.ADATA: DataSourceInfo(
+        code=DataSourceCode.ADATA,
+        name="AData",
+        display_name="AData",
+        provider="1nchaos",
+        description="免费开源的 A 股行情聚合库，多数据源融合，聚焦实时行情与交易数据",
+        supported_markets=["a_shares"],
+        requires_api_key=False,
+        is_free=True,
+        official_website="https://github.com/1nchaos/adata",
+        documentation_url="https://github.com/1nchaos/adata",
+        features=["实时行情", "五档盘口", "概念板块", "多源融合", "完全免费"],
     ),
     
     # yfinance

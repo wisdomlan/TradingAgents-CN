@@ -42,6 +42,7 @@ from app.routers import backtest as backtest_router
 from app.routers import quant_auxiliary as quant_auxiliary_router
 from app.routers import strategies as strategies_router
 from app.routers import risk_monitoring as risk_monitoring_router
+from app.routers import data_monitor as data_monitor_router
 from app.services.basics_sync_service import get_basics_sync_service
 from app.services.multi_source_basics_sync_service import MultiSourceBasicsSyncService
 from app.services.scheduler_service import set_scheduler_instance
@@ -263,14 +264,19 @@ async def lifespan(app: FastAPI):
 
     logger.info("TradingAgents FastAPI backend started")
 
-    # 启动期：若需要在休市时补充上一交易日收盘快照
+    # 启动期：若需要在休市时补充上一交易日收盘快照。
+    # 行情源访问可能很慢（Tushare 鉴权、限流重试等），放到后台任务执行，
+    # 避免阻塞 Uvicorn 监听端口导致前端 WebSocket 代理 ECONNREFUSED。
     if settings.QUOTES_BACKFILL_ON_STARTUP:
-        try:
-            qi = QuotesIngestionService()
-            await qi.ensure_indexes()
-            await qi.backfill_last_close_snapshot_if_needed()
-        except Exception as e:
-            logger.warning(f"Startup backfill failed (ignored): {e}")
+        async def run_startup_backfill():
+            try:
+                qi = QuotesIngestionService()
+                await qi.ensure_indexes()
+                await qi.backfill_last_close_snapshot_if_needed()
+            except Exception as e:
+                logger.warning(f"Startup backfill failed (ignored): {e}")
+
+        asyncio.create_task(run_startup_backfill())
 
     # 启动每日定时任务：可配置
     scheduler: AsyncIOScheduler | None = None
@@ -278,6 +284,15 @@ async def lifespan(app: FastAPI):
         from croniter import croniter
     except Exception:
         croniter = None  # 可选依赖
+    # 行情数据监控 CRON 校验（避免无效配置导致调度器启动失败）
+    try:
+        if croniter is not None:
+            croniter(settings.MARKET_DATA_MONITOR_CRON)
+    except Exception:
+        logger.warning(
+            f"⚠️ 无效的数据监控CRON配置 {settings.MARKET_DATA_MONITOR_CRON!r}，使用默认 30 18 * * *"
+        )
+        settings.MARKET_DATA_MONITOR_CRON = "30 18 * * *"
     try:
         scheduler = AsyncIOScheduler(timezone=settings.TIMEZONE)
 
@@ -587,6 +602,38 @@ async def lifespan(app: FastAPI):
         else:
             logger.info(f"📰 新闻数据同步已配置（仅自选股）: {settings.NEWS_SYNC_CRON}")
 
+        # 行情数据质量监控任务（扫描异常 -> 告警 -> 自动修正）
+        async def run_market_data_monitor():
+            try:
+                from app.services.market_data_monitor_service import get_market_data_monitor_service
+
+                service = await get_market_data_monitor_service()
+                result = await service.run_check(
+                    limit=settings.MARKET_DATA_MONITOR_LIMIT,
+                    auto_repair=settings.MARKET_DATA_MONITOR_AUTO_REPAIR,
+                    alert_owner="admin",
+                )
+                logger.info(
+                    f"🛡️ 行情数据监控完成: 问题 {result.get('total_issues', 0)}, "
+                    f"告警 {result.get('alerts_created', 0)}, "
+                    f"修正 {result.get('repairs_succeeded', 0)}"
+                )
+            except Exception as e:
+                logger.error(f"❌ 行情数据监控失败: {e}", exc_info=True)
+
+        scheduler.add_job(
+            run_market_data_monitor,
+            CronTrigger.from_crontab(settings.MARKET_DATA_MONITOR_CRON, timezone=settings.TIMEZONE),
+            id="market_data_monitor",
+            name="行情数据质量监控与告警",
+            replace_existing=True,
+        )
+        if not settings.MARKET_DATA_MONITOR_ENABLED:
+            scheduler.pause_job("market_data_monitor")
+            logger.info(f"⏸️ 行情数据质量监控已暂停: {settings.MARKET_DATA_MONITOR_CRON}")
+        else:
+            logger.info(f"🛡️ 行情数据质量监控任务已配置: {settings.MARKET_DATA_MONITOR_CRON}")
+
         scheduler.start()
 
         # 设置调度器实例到服务中，以便API可以管理任务
@@ -748,6 +795,7 @@ app.include_router(quant_auxiliary_router.router, tags=["quant-auxiliary"])
 app.include_router(strategies_router.router, tags=["strategies"])
 app.include_router(risk_monitoring_router.risk_router, tags=["risk"])
 app.include_router(risk_monitoring_router.monitor_router, tags=["monitoring"])
+app.include_router(data_monitor_router.router)
 app.include_router(financial_data.router, tags=["financial-data"])
 app.include_router(news_data.router, tags=["news-data"])
 app.include_router(social_media.router, tags=["social-media"])

@@ -143,6 +143,7 @@ export interface QualityIssueQuery {
   issue_type?: QualityIssueType | ''
   severity?: 'error' | 'warning' | ''
   check_id?: string
+  data_source?: string
   start_date?: string
   end_date?: string
   limit?: number

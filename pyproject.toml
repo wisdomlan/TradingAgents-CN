@@ -39,6 +39,7 @@ dependencies = [
     # 数据源和金融数据
     "akshare>=1.17.86",
     "baostock>=0.8.8",
+    "adata>=2.9.5",
     "eodhd>=1.0.32",
     "finnhub-python>=2.4.23",
     "tushare>=1.4.21",
