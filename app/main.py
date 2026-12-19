@@ -40,6 +40,7 @@ from app.routers import scheduler as scheduler_router
 from app.routers import quant_data as quant_data_router
 from app.routers import backtest as backtest_router
 from app.routers import quant_auxiliary as quant_auxiliary_router
+from app.routers import astock_data as astock_data_router
 from app.routers import strategies as strategies_router
 from app.routers import risk_monitoring as risk_monitoring_router
 from app.routers import data_monitor as data_monitor_router
@@ -792,6 +793,7 @@ app.include_router(multi_period_sync.router, tags=["multi-period-sync"])
 app.include_router(quant_data_router.router, tags=["quant-data"])
 app.include_router(backtest_router.router, tags=["backtest"])
 app.include_router(quant_auxiliary_router.router, tags=["quant-auxiliary"])
+app.include_router(astock_data_router.router, tags=["astock-data"])
 app.include_router(strategies_router.router, tags=["strategies"])
 app.include_router(risk_monitoring_router.risk_router, tags=["risk"])
 app.include_router(risk_monitoring_router.monitor_router, tags=["monitoring"])

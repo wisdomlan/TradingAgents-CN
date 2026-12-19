@@ -36,6 +36,7 @@ class ChinaDataSource(Enum):
     TUSHARE = DataSourceCode.TUSHARE
     AKSHARE = DataSourceCode.AKSHARE
     BAOSTOCK = DataSourceCode.BAOSTOCK
+    ASTOCK_DATA = DataSourceCode.ASTOCK_DATA  # a-stock-data（16层/106端点，零鉴权）
 
 
 class USDataSource(Enum):
@@ -139,6 +140,7 @@ class DataSourceManager:
                     DataSourceCode.TUSHARE: ChinaDataSource.TUSHARE,
                     DataSourceCode.AKSHARE: ChinaDataSource.AKSHARE,
                     DataSourceCode.BAOSTOCK: ChinaDataSource.BAOSTOCK,
+                    DataSourceCode.ASTOCK_DATA: ChinaDataSource.ASTOCK_DATA,
                 }
 
                 result = []
@@ -149,6 +151,12 @@ class DataSourceManager:
                         # 排除 MongoDB（MongoDB 是最高优先级，不参与降级）
                         if source != ChinaDataSource.MONGODB and source in self.available_sources:
                             result.append(source)
+
+                # a-stock-data 是新增内置源：旧配置里没有该条目时默认置顶，
+                # 只有显式 enabled=False 才禁用（见 _check_available_sources）
+                if (ChinaDataSource.ASTOCK_DATA not in result
+                        and ChinaDataSource.ASTOCK_DATA in self.available_sources):
+                    result.insert(0, ChinaDataSource.ASTOCK_DATA)
 
                 if result:
                     logger.info(f"✅ [数据源优先级] 市场={market_category or '全部'}, 从数据库读取: {[s.value for s in result]}")
@@ -161,8 +169,9 @@ class DataSourceManager:
             logger.warning(f"⚠️ [数据源优先级] 从数据库读取失败: {e}，使用默认顺序")
 
         # 🔥 回退到默认顺序（兼容性）
-        # 默认顺序：AKShare > Tushare > BaoStock
+        # 默认顺序：a-stock-data > AKShare > Tushare > BaoStock
         default_order = [
+            ChinaDataSource.ASTOCK_DATA,
             ChinaDataSource.AKSHARE,
             ChinaDataSource.TUSHARE,
             ChinaDataSource.BAOSTOCK,
@@ -209,17 +218,18 @@ class DataSourceManager:
         if self.use_mongodb_cache:
             return ChinaDataSource.MONGODB
 
-        # 从环境变量获取，默认使用AKShare作为第一优先级数据源
-        env_source = os.getenv('DEFAULT_CHINA_DATA_SOURCE', DataSourceCode.AKSHARE).lower()
+        # 从环境变量获取，默认使用 a-stock-data 作为第一优先级数据源
+        env_source = os.getenv('DEFAULT_CHINA_DATA_SOURCE', DataSourceCode.ASTOCK_DATA).lower()
 
         # 映射到枚举（使用统一编码）
         source_mapping = {
             DataSourceCode.TUSHARE: ChinaDataSource.TUSHARE,
             DataSourceCode.AKSHARE: ChinaDataSource.AKSHARE,
             DataSourceCode.BAOSTOCK: ChinaDataSource.BAOSTOCK,
+            DataSourceCode.ASTOCK_DATA: ChinaDataSource.ASTOCK_DATA,
         }
 
-        return source_mapping.get(env_source, ChinaDataSource.AKSHARE)
+        return source_mapping.get(env_source, ChinaDataSource.ASTOCK_DATA)
 
     # ==================== Tushare数据接口 ====================
 
@@ -274,6 +284,8 @@ class DataSourceManager:
                 result = self._get_tushare_fundamentals(symbol)
             elif self.current_source == ChinaDataSource.AKSHARE:
                 result = self._get_akshare_fundamentals(symbol)
+            elif self.current_source == ChinaDataSource.ASTOCK_DATA:
+                result = self._get_astock_data_fundamentals(symbol)
             else:
                 # 其他数据源暂不支持基本面数据，生成基本分析
                 result = self._generate_fundamentals_analysis(symbol)
@@ -358,6 +370,8 @@ class DataSourceManager:
                 result = self._get_tushare_news(symbol, hours_back, limit)
             elif self.current_source == ChinaDataSource.AKSHARE:
                 result = self._get_akshare_news(symbol, hours_back, limit)
+            elif self.current_source == ChinaDataSource.ASTOCK_DATA:
+                result = self._get_astock_data_news(symbol, hours_back, limit)
             else:
                 # 其他数据源暂不支持新闻数据
                 logger.warning(f"⚠️ 数据源 {self.current_source.value} 不支持新闻数据")
@@ -434,15 +448,21 @@ class DataSourceManager:
                         ds_type = ds.get('type', '').lower()
                         enabled_sources_in_db.add(ds_type)
 
+                # a-stock-data 为本版新增内置源：旧配置没有该条目时默认视为启用，
+                # 只有显式配置 {"type": "astock_data", "enabled": false} 才禁用
+                db_types = {ds.get('type', '').lower() for ds in data_source_configs}
+                if 'astock_data' not in db_types:
+                    enabled_sources_in_db.add('astock_data')
+
                 logger.info(f"✅ [数据源配置] 从数据库读取到已启用的数据源: {enabled_sources_in_db}")
             else:
                 logger.warning("⚠️ [数据源配置] 数据库中没有数据源配置，将检查所有已安装的数据源")
                 # 如果数据库中没有配置，默认所有数据源都启用
-                enabled_sources_in_db = {'mongodb', 'tushare', 'akshare', 'baostock'}
+                enabled_sources_in_db = {'mongodb', 'tushare', 'akshare', 'baostock', 'astock_data'}
         except Exception as e:
             logger.warning(f"⚠️ [数据源配置] 从数据库读取失败: {e}，将检查所有已安装的数据源")
             # 如果读取失败，默认所有数据源都启用
-            enabled_sources_in_db = {'mongodb', 'tushare', 'akshare', 'baostock'}
+            enabled_sources_in_db = {'mongodb', 'tushare', 'akshare', 'baostock', 'astock_data'}
 
         # 检查MongoDB（最高优先级）
         if self.use_mongodb_cache and 'mongodb' in enabled_sources_in_db:
@@ -500,6 +520,19 @@ class DataSourceManager:
                 logger.warning(f"⚠️ BaoStock数据源不可用: 库未安装")
         else:
             logger.info("ℹ️ BaoStock数据源已在数据库中禁用")
+
+        # 检查 a-stock-data（内嵌实现，不依赖外部库；仅 iwencai 语义搜索需 Key）
+        if 'astock_data' in enabled_sources_in_db:
+            try:
+                from .providers.china.astock_data import get_astock_data_provider
+                provider = get_astock_data_provider()
+                if provider is not None:
+                    available.append(ChinaDataSource.ASTOCK_DATA)
+                    logger.info("✅ a-stock-data 数据源可用且已启用（106 端点，零鉴权）")
+            except Exception as e:
+                logger.warning(f"⚠️ a-stock-data 数据源不可用: {e}")
+        else:
+            logger.info("ℹ️ a-stock-data 数据源已在数据库中禁用")
 
         # TDX (通达信) 已移除
         # 不再检查和支持 TDX 数据源
@@ -559,6 +592,8 @@ class DataSourceManager:
             return self._get_akshare_adapter()
         elif self.current_source == ChinaDataSource.BAOSTOCK:
             return self._get_baostock_adapter()
+        elif self.current_source == ChinaDataSource.ASTOCK_DATA:
+            return self._get_astock_data_adapter()
         # TDX 已移除
         else:
             raise ValueError(f"不支持的数据源: {self.current_source}")
@@ -597,6 +632,15 @@ class DataSourceManager:
             return get_baostock_provider()
         except ImportError as e:
             logger.error(f"❌ BaoStock适配器导入失败: {e}")
+            return None
+
+    def _get_astock_data_adapter(self):
+        """获取 a-stock-data 提供器（106 端点）"""
+        try:
+            from .providers.china.astock_data import get_astock_data_provider
+            return get_astock_data_provider()
+        except ImportError as e:
+            logger.error(f"❌ a-stock-data 提供器导入失败: {e}")
             return None
 
     # TDX 适配器已移除
@@ -942,6 +986,8 @@ class DataSourceManager:
                 from .providers.china.baostock import get_baostock_provider
                 provider = get_baostock_provider()
                 df = provider.get_stock_data(symbol, start_date, end_date)
+            elif self.current_source == ChinaDataSource.ASTOCK_DATA:
+                df = self._get_astock_dataframe(symbol, start_date, end_date, period)
 
             if df is not None and not df.empty:
                 logger.info(f"✅ [DataFrame接口] 从 {self.current_source.value} 获取成功: {len(df)}条")
@@ -969,6 +1015,8 @@ class DataSourceManager:
                         from .providers.china.baostock import get_baostock_provider
                         provider = get_baostock_provider()
                         df = provider.get_stock_data(symbol, start_date, end_date)
+                    elif source == ChinaDataSource.ASTOCK_DATA:
+                        df = self._get_astock_dataframe(symbol, start_date, end_date, period)
 
                     if df is not None and not df.empty:
                         logger.info(f"✅ [DataFrame接口] 降级到 {source.value} 成功: {len(df)}条")
@@ -1076,6 +1124,9 @@ class DataSourceManager:
             elif self.current_source == ChinaDataSource.BAOSTOCK:
                 result = self._get_baostock_data(symbol, start_date, end_date, period)
                 actual_source = "baostock"
+            elif self.current_source == ChinaDataSource.ASTOCK_DATA:
+                result = self._get_astock_data(symbol, start_date, end_date, period)
+                actual_source = "astock_data"
             # TDX 已移除
             else:
                 result = f"❌ 不支持的数据源: {self.current_source.value}"
@@ -1354,6 +1405,86 @@ class DataSourceManager:
         else:
             return f"❌ 未能获取{symbol}的股票数据"
 
+    # ==================== a-stock-data 数据接口 ====================
+
+    def _get_astock_dataframe(self, symbol: str, start_date: str = None, end_date: str = None,
+                              period: str = "daily") -> pd.DataFrame:
+        """DataFrame 接口：a-stock-data K 线（腾讯优先，同花顺降级）。"""
+        try:
+            provider = self._get_astock_data_adapter()
+            if provider is None:
+                return pd.DataFrame()
+            df = provider.get_stock_data_sync(symbol, start_date, end_date, period)
+            return self._standardize_dataframe(df)
+        except Exception as e:
+            logger.error(f"❌ [a-stock-data] DataFrame 获取失败 {symbol}: {e}")
+            return pd.DataFrame()
+
+    def _get_astock_data(self, symbol: str, start_date: str, end_date: str,
+                         period: str = "daily") -> str:
+        """使用 a-stock-data 获取多周期数据 - 包含技术指标计算。"""
+        try:
+            provider = self._get_astock_data_adapter()
+            if provider is None:
+                return f"❌ a-stock-data 提供器不可用: {symbol}"
+            df = provider.get_stock_data_sync(symbol, start_date, end_date, period)
+            if df is not None and not df.empty:
+                try:
+                    info = provider.get_stock_info_sync(symbol)
+                    stock_name = info.get('name') or f'股票{symbol}'
+                except Exception:
+                    stock_name = f'股票{symbol}'
+                result = self._format_stock_data_response(
+                    self._standardize_dataframe(df), symbol, stock_name, start_date, end_date
+                )
+                logger.info("✅ [a-stock-data] 已计算技术指标: MA5/10/20/60, MACD, RSI, BOLL")
+                return result
+            return f"❌ 未能获取{symbol}的股票数据"
+        except Exception as e:
+            logger.error(f"❌ [a-stock-data] 调用失败: {e}", exc_info=True)
+            return f"❌ a-stock-data获取{symbol}数据失败: {e}"
+
+    def _get_astock_data_fundamentals(self, symbol: str) -> str:
+        """使用 a-stock-data 生成基本面分析（三表 + 估值 + 实时快照）。"""
+        try:
+            provider = self._get_astock_data_adapter()
+            if provider is None:
+                return self._generate_fundamentals_analysis(symbol)
+            data = provider.get_financial_data_sync(symbol)
+            if not data:
+                return self._generate_fundamentals_analysis(symbol)
+            lines = [f"📊 {symbol} 基本面数据（来源: a-stock-data）", ""]
+            profile = data.get('profile') or {}
+            if profile:
+                lines.append(f"🏢 行业: {profile.get('industry', '未知')} | 地区: {profile.get('area', '未知')}")
+            for key, label in (('income', '利润表'), ('balance', '资产负债表'), ('cashflow', '现金流量表')):
+                rows = data.get(key) or []
+                if rows:
+                    lines.append(f"📅 {label}（最近 {len(rows)} 期）：")
+                    for row in rows[:4]:
+                        lines.append(f"   {row}")
+            try:
+                valuation = provider.call_endpoint('full_valuation', symbol)
+                if valuation:
+                    lines.append(f"💰 估值: {valuation}")
+            except Exception:
+                pass
+            return "\n".join(lines)
+        except Exception as e:
+            logger.error(f"❌ [a-stock-data] 基本面分析失败 {symbol}: {e}")
+            return self._generate_fundamentals_analysis(symbol)
+
+    def _get_astock_data_news(self, symbol: str, hours_back: int, limit: int) -> List[Dict[str, Any]]:
+        """使用 a-stock-data 获取新闻（个股新闻，失败降级财联社电报）。"""
+        try:
+            provider = self._get_astock_data_adapter()
+            if provider is None:
+                return []
+            return provider.get_news_sync(symbol, limit=limit)
+        except Exception as e:
+            logger.error(f"❌ [a-stock-data] 新闻获取失败 {symbol}: {e}")
+            return []
+
     # TDX 数据获取方法已移除
     # def _get_tdx_data(self, symbol: str, start_date: str, end_date: str, period: str = "daily") -> str:
     #     """使用TDX获取多周期数据 (已移除)"""
@@ -1404,6 +1535,8 @@ class DataSourceManager:
                         result = self._get_akshare_data(symbol, start_date, end_date, period)
                     elif source == ChinaDataSource.BAOSTOCK:
                         result = self._get_baostock_data(symbol, start_date, end_date, period)
+                    elif source == ChinaDataSource.ASTOCK_DATA:
+                        result = self._get_astock_data(symbol, start_date, end_date, period)
                     # TDX 已移除
                     else:
                         logger.warning(f"⚠️ 未知数据源: {source.value}")
@@ -1502,6 +1635,13 @@ class DataSourceManager:
 
         # 首先尝试当前数据源
         try:
+            if self.current_source == ChinaDataSource.ASTOCK_DATA:
+                result = self._get_astock_stock_info(symbol)
+                if result.get('name') and result['name'] != f'股票{symbol}':
+                    logger.info(f"✅ [数据来源: a-stock-data-股票信息] 成功获取: {symbol}")
+                    return result
+                logger.warning(f"⚠️ [数据来源: a-stock-data失败] 返回无效信息，尝试降级: {symbol}")
+                return self._try_fallback_stock_info(symbol)
             if self.current_source == ChinaDataSource.TUSHARE:
                 from .interface import get_china_stock_info_tushare
                 info_str = get_china_stock_info_tushare(symbol)
@@ -1618,6 +1758,8 @@ class DataSourceManager:
                     result = self._get_akshare_stock_info(symbol)
                 elif source == ChinaDataSource.BAOSTOCK:
                     result = self._get_baostock_stock_info(symbol)
+                elif source == ChinaDataSource.ASTOCK_DATA:
+                    result = self._get_astock_stock_info(symbol)
                 else:
                     # 尝试通用适配器
                     original_source = self.current_source
@@ -1645,6 +1787,29 @@ class DataSourceManager:
         # 所有数据源都失败，返回默认值
         logger.error(f"❌ 所有数据源都无法获取{symbol}的股票信息")
         return {'symbol': symbol, 'name': f'股票{symbol}', 'source': 'unknown'}
+
+    def _get_astock_stock_info(self, symbol: str) -> Dict:
+        """使用 a-stock-data 获取股票基本信息（东财基本面 + 腾讯快照）。"""
+        try:
+            provider = self._get_astock_data_adapter()
+            if provider is None:
+                return {'symbol': symbol, 'name': f'股票{symbol}', 'source': 'astock_data', 'error': '提供器不可用'}
+            info = provider.get_stock_info_sync(symbol)
+            return {
+                'symbol': symbol,
+                'name': info.get('name') or f'股票{symbol}',
+                'industry': info.get('industry') or '未知',
+                'area': info.get('area') or '未知',
+                'market': (info.get('market_info') or {}).get('exchange', '未知'),
+                'list_date': info.get('list_date'),
+                'current_price': info.get('price'),
+                'pe_ttm': info.get('pe_ttm'),
+                'pb': info.get('pb'),
+                'source': 'astock_data',
+            }
+        except Exception as e:
+            logger.error(f"❌ [a-stock-data] 股票信息获取失败 {symbol}: {e}")
+            return {'symbol': symbol, 'name': f'股票{symbol}', 'source': 'astock_data', 'error': str(e)}
 
     def _get_akshare_stock_info(self, symbol: str) -> Dict:
         """使用AKShare获取股票基本信息
@@ -2033,6 +2198,8 @@ class DataSourceManager:
                         result = self._get_tushare_fundamentals(symbol)
                     elif source == ChinaDataSource.AKSHARE:
                         result = self._get_akshare_fundamentals(symbol)
+                    elif source == ChinaDataSource.ASTOCK_DATA:
+                        result = self._get_astock_data_fundamentals(symbol)
                     else:
                         continue
 
@@ -2109,6 +2276,8 @@ class DataSourceManager:
                         result = self._get_tushare_news(symbol, hours_back, limit)
                     elif source == ChinaDataSource.AKSHARE:
                         result = self._get_akshare_news(symbol, hours_back, limit)
+                    elif source == ChinaDataSource.ASTOCK_DATA:
+                        result = self._get_astock_data_news(symbol, hours_back, limit)
                     else:
                         continue
 

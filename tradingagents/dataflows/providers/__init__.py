@@ -12,7 +12,10 @@ try:
         BaostockProvider as BaoStockProvider,
         AKSHARE_AVAILABLE,
         TUSHARE_AVAILABLE,
-        BAOSTOCK_AVAILABLE
+        BAOSTOCK_AVAILABLE,
+        AStockDataProvider,
+        get_astock_data_provider,
+        ASTOCK_DATA_AVAILABLE,
     )
 except ImportError:
     # 向后兼容：尝试从旧路径导入
@@ -106,6 +109,9 @@ __all__ = [
     'AKSHARE_AVAILABLE',
     'TUSHARE_AVAILABLE',
     'BAOSTOCK_AVAILABLE',
+    'AStockDataProvider',
+    'get_astock_data_provider',
+    'ASTOCK_DATA_AVAILABLE',
 
     # 港股
     'ImprovedHKStockProvider',

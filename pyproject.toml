@@ -37,6 +37,11 @@ dependencies = [
     "concurrent-log-handler>=0.9.24",  # Windows 友好的日志轮转处理器
 
     # 数据源和金融数据
+    # 注意：mootdx 可能锁定 httpx<0.26；如需较新 httpx，请用 --no-deps 安装 mootdx
+    "mootdx>=0.11.7",
+    "numpy>=1.26",
+    "xlrd>=2.0.1",
+    "openpyxl>=3.1.2",
     "akshare>=1.17.86",
     "baostock>=0.8.8",
     "adata>=2.9.5",

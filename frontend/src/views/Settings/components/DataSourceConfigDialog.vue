@@ -372,6 +372,12 @@ const dataSourceTypes = [
     register_guide: 'AKShare 是开源免费的金融数据接口库，无需注册即可使用。访问官网了解更多：'
   },
   {
+    label: 'AStock Data',
+    value: 'astock_data',
+    register_url: 'https://github.com/simonlin1212/a-stock-data',
+    register_guide: 'a-stock-data 是 A 股全栈数据工具包（16 层 / 106 端点），直连 HTTP 接口为主，无需注册或 API 密钥（iwencai 语义搜索除外）。'
+  },
+  {
     label: 'BaoStock',
     value: 'baostock',
     register_url: 'http://baostock.com/',

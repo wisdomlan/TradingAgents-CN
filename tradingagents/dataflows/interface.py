@@ -1,4 +1,4 @@
-from typing import Annotated, Dict
+from typing import Annotated, Dict, List
 import time
 import os
 from datetime import datetime
@@ -1680,7 +1680,7 @@ def get_china_stock_info_unified(
 
 
 def switch_china_data_source(
-    source: Annotated[str, "数据源名称：tushare, akshare, baostock"]
+    source: Annotated[str, "数据源名称：astock_data, tushare, akshare, baostock"]
 ) -> str:
     """
     切换中国股票数据源
@@ -1696,6 +1696,7 @@ def switch_china_data_source(
 
         # 映射字符串到枚举（TDX 已移除）
         source_mapping = {
+            'astock_data': ChinaDataSource.ASTOCK_DATA,
             'tushare': ChinaDataSource.TUSHARE,
             'akshare': ChinaDataSource.AKSHARE,
             'baostock': ChinaDataSource.BAOSTOCK,
@@ -1904,6 +1905,40 @@ def get_hk_stock_info_unified(symbol: str) -> Dict:
             'source': 'error',
             'error': str(e)
         }
+
+
+# ==================== a-stock-data 全端点接口 ====================
+
+def list_astock_endpoints() -> List[Dict]:
+    """
+    列出 a-stock-data 全部可调用端点（124 个公开函数，上游按能力计 106 个端点）。
+
+    Returns:
+        List[Dict]: 每项含 name / section / description / source
+    """
+    from .providers.china.astock_data import list_endpoints
+    return list_endpoints()
+
+
+def call_astock_endpoint(name: str, *args, **kwargs):
+    """
+    调用 a-stock-data 的任意端点（124 个公开函数全部可调用）。
+
+    Args:
+        name: 端点函数名，如 'tencent_kline' / 'market_snapshot' / 'fund_rank'
+        *args, **kwargs: 原样透传给上游函数
+
+    Returns:
+        端点原始返回（DataFrame / dict / list），保持上游结构不变
+
+    Examples:
+        call_astock_endpoint('tencent_kline', '600519', start='2025-01-01', adjust='qfq')
+        call_astock_endpoint('market_snapshot', 'all')
+        call_astock_endpoint('cls_telegraph', page_size=20)
+    """
+    from .providers.china.astock_data import call_endpoint
+    return call_endpoint(name, *args, **kwargs)
+
 
 
 def get_stock_data_by_market(symbol: str, start_date: str = None, end_date: str = None) -> str:

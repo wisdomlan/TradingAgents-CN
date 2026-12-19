@@ -329,6 +329,7 @@ export const DATA_SOURCES = {
   TUSHARE: 'tushare',
   AKSHARE: 'akshare',
   BAOSTOCK: 'baostock',
+  ASTOCK_DATA: 'astock_data',
 
   // 美股数据源
   FINNHUB: 'finnhub',
@@ -421,6 +422,7 @@ export const formatDataSource = (source: string): string => {
     finnhub: 'FinnHub',
     tushare: 'Tushare',
     akshare: 'AKShare',
+    astock_data: 'AStock Data',
     yahoo: 'Yahoo Finance'
   }
   return sourceMap[source] ?? source

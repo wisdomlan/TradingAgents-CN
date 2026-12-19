@@ -18,7 +18,12 @@ tradingagents/dataflows/
 │   │   ├── tushare.py             # Tushare提供器
 │   │   ├── akshare.py             # AKShare提供器
 │   │   ├── baostock.py            # Baostock提供器
-│   │   ├── tdx.py                 # 通达信提供器
+│   │   ├── astock_data/           # ⭐ a-stock-data（16层/106端点，零鉴权）
+│   │   │   ├── api.py             # 上游 SKILL.md 内嵌实现（自动抽取，勿手改）
+│   │   │   ├── endpoints.py       # 端点注册表
+│   │   │   ├── provider.py        # AStockDataProvider（接入统一数据源体系）
+│   │   │   └── __init__.py        # 全端点统一入口
+│   │   ├── tdx.py                 # 通达信提供器（已移除，仅留档）
 │   │   └── fundamentals_snapshot.py # 基本面快照
 │   ├── hk/                         # 香港市场
 │   │   ├── hk_stock.py            # 港股提供器
@@ -45,6 +50,33 @@ tradingagents/dataflows/
 
 **注**: 配置管理已统一到 `tradingagents/config/` 目录
 ```
+
+---
+
+## 🆕 a-stock-data 底层数据源（A股首选）
+
+A 股数据已接入 [a-stock-data](https://github.com/simonlin1212/a-stock-data) V3.11.2（Apache-2.0）：
+16 层架构、106 个端点、37 个数据源，除 iwencai 语义搜索外零鉴权；行情/K 线与估值优先腾讯、交易所官方源，
+东财只用于独有数据且内置限流防封，主源被封有独立备胎。
+
+- **作为默认源**：`DEFAULT_CHINA_DATA_SOURCE=astock_data`（向量库/DB 配置可覆盖）；降级顺序为
+  `a-stock-data → AKShare → Tushare → BaoStock`。
+- **标准接口**：`DataSourceManager` 的 `get_stock_data` / `get_stock_dataframe` /
+  `get_stock_info` / `get_fundamentals_data` / `get_news_data` 均已支持 `astock_data`。
+- **调用全部 106 个端点**：
+
+```python
+from tradingagents.dataflows import list_astock_endpoints, call_astock_endpoint
+
+list_astock_endpoints()  # 列出全部可调用函数（124 个，含上游 106 个官方端点）
+call_astock_endpoint("tencent_kline", "600519", start="2025-01-01", adjust="qfq")
+call_astock_endpoint("market_snapshot", "all")
+call_astock_endpoint("cls_telegraph", page_size=20)
+call_astock_endpoint("fund_rank", kind="index", sort="1y", limit=10)
+```
+
+- **注意**：`api.py` 由上游 SKILL.md 自动抽取，请勿手动修改；升级时替换 SKILL.md 后重新抽取。
+  可选依赖 `mootdx`（仅财务/F10）与 `baostock`（仅估值历史）缺失时不影响其余 100+ 端点。
 
 ---
 

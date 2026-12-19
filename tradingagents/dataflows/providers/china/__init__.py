@@ -27,6 +27,22 @@ except ImportError:
     BaostockProvider = None
     BAOSTOCK_AVAILABLE = False
 
+# 导入 a-stock-data 提供器（16层/106端点，零鉴权）
+try:
+    from .astock_data import (
+        AStockDataProvider,
+        get_astock_data_provider,
+        list_endpoints as list_astock_endpoints,
+        call_endpoint as call_astock_endpoint,
+    )
+    ASTOCK_DATA_AVAILABLE = True
+except ImportError:
+    AStockDataProvider = None
+    get_astock_data_provider = None
+    list_astock_endpoints = None
+    call_astock_endpoint = None
+    ASTOCK_DATA_AVAILABLE = False
+
 # 导入基本面快照工具
 try:
     from .fundamentals_snapshot import get_fundamentals_snapshot
@@ -42,6 +58,11 @@ __all__ = [
     'TUSHARE_AVAILABLE',
     'BaostockProvider',
     'BAOSTOCK_AVAILABLE',
+    'AStockDataProvider',
+    'get_astock_data_provider',
+    'list_astock_endpoints',
+    'call_astock_endpoint',
+    'ASTOCK_DATA_AVAILABLE',
     'get_fundamentals_snapshot',
     'FUNDAMENTALS_SNAPSHOT_AVAILABLE',
 ]

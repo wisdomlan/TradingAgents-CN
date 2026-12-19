@@ -40,6 +40,16 @@ class DataSourceConfig:
             "cache_enabled": self._get_bool_env("AKSHARE_CACHE_ENABLED", True),
             "cache_ttl": self._get_int_env("AKSHARE_CACHE_TTL", 1800),
         }
+
+        # AStock Data配置（直连HTTP接口为主，免费无需API密钥）
+        self._configs["astock_data"] = {
+            "enabled": self._get_bool_env("ASTOCK_DATA_ENABLED", True),
+            "timeout": self._get_int_env("ASTOCK_DATA_TIMEOUT", 30),
+            "rate_limit": self._get_float_env("ASTOCK_DATA_RATE_LIMIT", 0.2),
+            "max_retries": self._get_int_env("ASTOCK_DATA_MAX_RETRIES", 3),
+            "cache_enabled": self._get_bool_env("ASTOCK_DATA_CACHE_ENABLED", True),
+            "cache_ttl": self._get_int_env("ASTOCK_DATA_CACHE_TTL", 1800),
+        }
         
         # BaoStock配置
         self._configs["baostock"] = {

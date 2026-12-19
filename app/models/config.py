@@ -162,6 +162,7 @@ class DataSourceType(str, Enum):
     AKSHARE = "akshare"
     BAOSTOCK = "baostock"
     ADATA = "adata"
+    ASTOCK_DATA = "astock_data"
 
     # 美股数据源
     FINNHUB = "finnhub"
@@ -256,6 +257,7 @@ class DataSourceConfig(BaseModel):
     description: Optional[str] = Field(None, description="配置描述")
     # 新增字段：支持市场分类
     market_categories: Optional[List[str]] = Field(default_factory=list, description="所属市场分类列表")
+    is_free: bool = Field(default=True, description="是否免费数据源（无需 API 密钥）")
     display_name: Optional[str] = Field(None, description="显示名称")
     provider: Optional[str] = Field(None, description="数据提供商")
     created_at: Optional[datetime] = Field(default_factory=now_tz, description="创建时间")

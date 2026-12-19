@@ -384,7 +384,7 @@ import {
   type RepairTask
 } from '@/api/dataMonitor'
 
-const sourceOptions = ['tushare', 'akshare', 'baostock', 'adata']
+const sourceOptions = ['astock_data', 'tushare', 'akshare', 'baostock', 'adata']
 
 const issueTypeOptions: { value: QualityIssueType; label: string; severity: 'error' | 'warning' }[] = [
   { value: 'missing_value', label: '关键字段缺失', severity: 'error' },

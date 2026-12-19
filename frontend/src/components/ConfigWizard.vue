@@ -178,7 +178,8 @@
                 v-model="datasourceType"
                 placeholder="请选择数据源"
               >
-                <el-option label="AKShare（推荐，免费无需密钥）" value="akshare" />
+                <el-option label="AStock Data（推荐，免费无需密钥）" value="astock_data" />
+                <el-option label="AKShare（免费无需密钥）" value="akshare" />
                 <el-option label="Tushare（专业A股数据）" value="tushare" />
                 <el-option label="FinnHub（美股数据）" value="finnhub" />
               </el-select>
@@ -204,6 +205,15 @@
               />
             </el-form-item>
           </el-form>
+
+          <el-alert
+            v-if="datasourceType === 'astock_data'"
+            title="AStock Data 无需配置"
+            type="success"
+            :closable="false"
+            show-icon
+            description="a-stock-data 直连 HTTP 接口为主，免费无需 API 密钥（iwencai 语义搜索除外）。"
+          />
 
           <el-alert
             v-if="datasourceType === 'akshare'"
@@ -386,7 +396,7 @@ const wizardData = ref<WizardData>({
     modelName: ''
   },
   datasource: {
-    type: 'akshare',
+    type: 'astock_data',
     token: '',
     apiKey: ''
   }
@@ -480,6 +490,7 @@ const getProviderUrl = (provider: string) => {
 
 const getDataSourceName = (type: string) => {
   const names: Record<string, string> = {
+    astock_data: 'AStock Data',
     akshare: 'AKShare',
     tushare: 'Tushare',
     finnhub: 'FinnHub'

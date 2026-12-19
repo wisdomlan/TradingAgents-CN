@@ -114,9 +114,8 @@
               <el-collapse>
                 <el-collapse-item title="环境变量配置" name="env">
                   <div class="code-block">
-                    <pre><code># Tushare配置（推荐）
-TUSHARE_ENABLED=true
-TUSHARE_TOKEN=your_tushare_token_here
+                    <pre><code># AStock Data（推荐，免费无需密钥）
+ASTOCK_DATA_ENABLED=true
 
 # AKShare配置
 AKSHARE_ENABLED=true
@@ -124,8 +123,12 @@ AKSHARE_ENABLED=true
 # BaoStock配置
 BAOSTOCK_ENABLED=true
 
+# Tushare配置（需 Token）
+TUSHARE_ENABLED=true
+TUSHARE_TOKEN=your_tushare_token_here
+
 # 默认数据源
-DEFAULT_CHINA_DATA_SOURCE={{ recommendations.primary_source?.name || 'tushare' }}</code></pre>
+DEFAULT_CHINA_DATA_SOURCE={{ recommendations.primary_source?.name || 'astock_data' }}</code></pre>
                   </div>
                 </el-collapse-item>
                 
@@ -195,7 +198,7 @@ const fetchRecommendations = async () => {
 
 // 获取优先数据源示例
 const getPreferredSourcesExample = (): string => {
-  if (!recommendations.value) return 'tushare,akshare'
+  if (!recommendations.value) return 'astock_data,tushare'
   
   const sources = []
   if (recommendations.value.primary_source) {
@@ -205,7 +208,7 @@ const getPreferredSourcesExample = (): string => {
     sources.push(recommendations.value.fallback_sources[0].name)
   }
   
-  return sources.join(',') || 'tushare,akshare'
+  return sources.join(',') || 'astock_data,tushare'
 }
 
 // 组件挂载时获取数据

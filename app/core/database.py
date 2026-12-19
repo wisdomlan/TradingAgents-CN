@@ -222,6 +222,11 @@ async def init_database_views_and_indexes():
         # 2. 创建必要的索引
         await create_database_indexes(db)
 
+        # 3. a-stock-data 16 层数据域集合与索引
+        from app.core.astock_schema import ensure_astock_collections
+
+        await ensure_astock_collections(db, logger=logger)
+
         logger.info("✅ 数据库视图和索引初始化完成")
 
     except Exception as e:

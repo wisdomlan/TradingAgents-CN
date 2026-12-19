@@ -133,7 +133,7 @@ class UnifiedStockService:
         
         # 默认优先级
         default_priority = {
-            "CN": ["tushare", "akshare", "baostock"],
+            "CN": ["astock_data", "tushare", "akshare", "baostock"],
             "HK": ["yfinance_hk", "akshare_hk"],
             "US": ["yfinance_us"]
         }

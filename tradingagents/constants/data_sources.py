@@ -31,6 +31,7 @@ class DataSourceCode(str, Enum):
     TUSHARE = "tushare"      # Tushare - 专业A股数据
     AKSHARE = "akshare"      # AKShare - 开源金融数据（A股+港股）
     BAOSTOCK = "baostock"    # BaoStock - 免费A股数据
+    ASTOCK_DATA = "astock_data"  # a-stock-data - A股全栈数据工具包（16层/106端点，零鉴权）
     ADATA = "adata"          # AData - 免费开源A股行情聚合
     
     # ==================== 美股数据源 ====================
@@ -133,6 +134,21 @@ DATA_SOURCE_REGISTRY: Dict[str, DataSourceInfo] = {
         features=["历史行情", "财务数据", "完全免费", "数据稳定"],
     ),
     
+    # a-stock-data（腾讯/交易所官方优先，东财仅用于独有数据；16层/106端点，除 iwencai 外零鉴权）
+    DataSourceCode.ASTOCK_DATA: DataSourceInfo(
+        code=DataSourceCode.ASTOCK_DATA,
+        name="a-stock-data",
+        display_name="a-stock-data (A股全栈)",
+        provider="Simon 林 / 开源社区",
+        description="A股全栈数据工具包：16 层架构、106 个端点、37 个数据源；行情/K线/研报/信号/资金面/新闻/财务/公告/打板/期权/宏观/指数/期货/事件/可转债/公募基金，优先腾讯与交易所官方源，东财已内置限流防封",
+        supported_markets=["a_shares"],
+        requires_api_key=False,
+        is_free=True,
+        official_website="https://github.com/simonlin1212/a-stock-data",
+        documentation_url="https://github.com/simonlin1212/a-stock-data/blob/main/README.md",
+        features=["106端点", "零鉴权", "腾讯/交易所官方优先", "前后复权K线", "全市场快照", "研报/新闻/财务/公告", "东财限流防封", "备用源降级"],
+    ),
+
     # AData
     DataSourceCode.ADATA: DataSourceInfo(
         code=DataSourceCode.ADATA,

@@ -21,6 +21,10 @@ akshare>=1.17.86
 tushare
 baostock
 adata>=2.9.5
+mootdx>=0.11.7  # 可能锁定 httpx<0.26；如需较新 httpx 请用 --no-deps 安装
+numpy>=1.26
+xlrd>=2.0.1
+openpyxl>=3.1.2
 finnhub-python
 parsel
 requests

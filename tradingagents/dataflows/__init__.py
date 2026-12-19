@@ -78,6 +78,9 @@ from .interface import (
     get_china_stock_info_unified,
     switch_china_data_source,
     get_current_china_data_source,
+    # a-stock-data 全端点接口
+    list_astock_endpoints,
+    call_astock_endpoint,
     # Hong Kong stock functions
     get_hk_stock_data_unified,
     get_hk_stock_info_unified,
@@ -110,6 +113,9 @@ __all__ = [
     "get_china_stock_info_unified",
     "switch_china_data_source",
     "get_current_china_data_source",
+    # a-stock-data 全端点接口
+    "list_astock_endpoints",
+    "call_astock_endpoint",
     # Hong Kong stock functions
     "get_hk_stock_data_unified",
     "get_hk_stock_info_unified",

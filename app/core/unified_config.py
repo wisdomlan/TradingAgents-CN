@@ -307,6 +307,18 @@ class UnifiedConfigManager:
         )
         data_sources.append(akshare_config)
 
+        # AStock Data (默认启用，直连 HTTP 为主，免费无需密钥，最高优先级)
+        astock_data_config = DataSourceConfig(
+            name="AStock Data",
+            type=DataSourceType.ASTOCK_DATA,
+            enabled=True,
+            priority=3,
+            market_categories=["a_shares"],
+            is_free=True,
+            description="a-stock-data A股全栈数据源（16层/106端点，腾讯/交易所官方优先）"
+        )
+        data_sources.append(astock_data_config)
+
         # Tushare (如果有配置)
         if settings.get("tushare_token"):
             tushare_config = DataSourceConfig(
@@ -374,6 +386,18 @@ class UnifiedConfigManager:
             description="AKShare开源金融数据接口"
         )
         data_sources.append(akshare_config)
+
+        # AStock Data (默认启用，直连 HTTP 为主，免费无需密钥，最高优先级)
+        astock_data_config = DataSourceConfig(
+            name="AStock Data",
+            type=DataSourceType.ASTOCK_DATA,
+            enabled=True,
+            priority=3,
+            market_categories=["a_shares"],
+            is_free=True,
+            description="a-stock-data A股全栈数据源（16层/106端点，腾讯/交易所官方优先）"
+        )
+        data_sources.append(astock_data_config)
 
         # Tushare (如果有配置)
         if settings.get("tushare_token"):

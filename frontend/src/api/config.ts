@@ -94,6 +94,7 @@ export interface DataSourceConfig {
   description?: string
   // 新增字段：支持市场分类
   market_categories?: string[]  // 所属市场分类列表
+  is_free?: boolean             // 是否免费数据源（无需 API 密钥）
   display_name?: string         // 显示名称
   provider?: string            // 数据提供商
   created_at?: string
@@ -511,6 +512,7 @@ export const DATA_SOURCE_TYPES = {
   TUSHARE: 'tushare',
   AKSHARE: 'akshare',
   BAOSTOCK: 'baostock',
+  ASTOCK_DATA: 'astock_data',
 
   // 美股数据源
   FINNHUB: 'finnhub',
