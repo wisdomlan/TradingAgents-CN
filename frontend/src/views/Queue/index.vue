@@ -156,7 +156,7 @@
     </el-dialog>
 
     <!-- 报告详情弹窗 -->
-    <el-dialog v-model="reportDialogVisible" title="报告详情" width="70%">
+    <el-dialog v-model="reportDialogVisible" title="报告详情" width="90%" top="3vh">
       <template v-if="reportSections.length > 0">
         <el-tabs v-model="activeReportTab">
           <el-tab-pane

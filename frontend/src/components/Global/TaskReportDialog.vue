@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="报告详情" width="70%">
+  <el-dialog v-model="visible" title="报告详情" width="90%" top="3vh">
     <template v-if="sections && sections.length > 0">
       <el-tabs v-model="active">
         <el-tab-pane v-for="(sec, idx) in sections" :key="sec.key || idx" :label="sec.title" :name="String(idx)">

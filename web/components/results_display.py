@@ -25,15 +25,15 @@ def render_results(results):
     # 添加CSS确保结果内容不被右侧遮挡
     st.markdown("""
     <style>
-    /* 确保分析结果内容有足够的右边距 */
+    /* 让分析结果内容铺满可用宽度，不再预留过大右边距 */
     .element-container, .stMarkdown, .stExpander {
-        margin-right: 1.5rem !important;
-        padding-right: 0.5rem !important;
+        margin-right: 0 !important;
+        padding-right: 0 !important;
     }
 
     /* 特别处理展开组件 */
     .streamlit-expanderHeader {
-        margin-right: 1rem !important;
+        margin-right: 0.5rem !important;
     }
 
     /* 确保文本内容不被截断 */
@@ -322,9 +322,10 @@ def render_detailed_analysis(state):
         transform: translateY(-2px);
     }
 
-    /* 标签页内容区域 */
+    /* 标签页内容区域：铺满整个标签页区域 */
     .stTabs [data-baseweb="tab-panel"] {
-        padding: 20px;
+        width: 100%;
+        padding: 12px;
         background-color: #ffffff;
         border-radius: 10px;
         border: 1px solid #e1e5e9;
@@ -334,7 +335,7 @@ def render_detailed_analysis(state):
     /* 标签页文字样式 */
     .stTabs [data-baseweb="tab"] p {
         margin: 0;
-        font-size: 14px;
+        font-size: 16px;
         font-weight: 600;
     }
 

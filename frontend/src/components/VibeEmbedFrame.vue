@@ -31,8 +31,9 @@ const props = withDefaults(
   }>(),
   {
     title: 'Vibe-Trading',
-    height: 'calc(100vh - 210px)',
-    minHeight: '520px'
+    // 铺满整个标签页内容区（header 60 + 页签栏 40 + footer 60 + 内容内边距 48）
+    height: 'calc(100vh - 208px)',
+    minHeight: '420px'
   }
 )
 

@@ -142,6 +142,22 @@
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 
+  /* 内嵌到宿主标签页时：整体字号加大（rem 基准 16px -> 18px，Tailwind
+     text-sm/text-xs/text-base 等字号与间距同步放大） */
+  :root.vibe-embedded {
+    font-size: 18px;
+  }
+
+  /* 内嵌到宿主标签页时：页面内容铺满整个标签页区域，取消居中与最大宽度限制 */
+  :root.vibe-embedded .mx-auto[class*="max-w-"] {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  :root.vibe-embedded [class*="max-w-"] {
+    max-width: none !important;
+  }
+
   * { @apply border-border; }
   body { @apply bg-background text-foreground; }
 

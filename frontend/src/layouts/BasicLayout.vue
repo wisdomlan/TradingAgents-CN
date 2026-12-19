@@ -261,8 +261,10 @@ watch(() => route.fullPath, () => {
   min-height: calc(100vh - 60px - 40px - 60px); // 减去header、页签栏和footer高度
 
   .content-wrapper {
-    max-width: 1400px;
-    margin: 0 auto;
+    /* 让标签页内容铺满整个页签区域，不再限制最大宽度 */
+    width: 100%;
+    max-width: none;
+    margin: 0;
   }
 }
 

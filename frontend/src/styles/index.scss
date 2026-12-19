@@ -5,9 +5,16 @@
   box-sizing: border-box;
 }
 
+:root {
+  /* 整体字号加大：Element Plus 组件默认字号由 14px 提升到 16px */
+  --el-font-size-base: 16px;
+}
+
 html, body {
   margin: 0;
   padding: 0;
+  /* 整体字号加大：根字号由 16px 提升到 18px，rem 单位同步放大 */
+  font-size: 18px;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 

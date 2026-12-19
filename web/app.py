@@ -122,17 +122,22 @@ st.markdown("""
         padding-top: 0 !important;
     }
     
-    /* 全局样式 */
+    /* 全局样式：整体字号加大（rem 基准 16px -> 18px） */
+    html {
+        font-size: 18px !important;
+    }
+
     .stApp {
         font-family: 'Inter', sans-serif;
+        font-size: 18px;
         background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
     }
     
-    /* 主容器样式 */
+    /* 主容器样式：铺满整个页面，不再限制最大宽度 */
     .main .block-container {
         padding-top: 2rem;
         padding-bottom: 2rem;
-        max-width: 1200px;
+        max-width: none;
     }
     
     /* 主标题样式 */

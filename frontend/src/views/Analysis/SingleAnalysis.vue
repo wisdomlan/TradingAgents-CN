@@ -3225,6 +3225,7 @@ onMounted(async () => {
   :deep(.el-tabs__item) {
     height: 55px !important;
     line-height: 55px !important;
+    font-size: 16px !important;
     padding: 0 20px !important;
     margin-right: 8px !important;
     background: var(--el-bg-color) !important;
@@ -3273,12 +3274,14 @@ onMounted(async () => {
   }
 
   :deep(.el-tab-pane) {
-    padding: 25px;
+    /* 报告面板铺满整个标签页区域 */
+    width: 100%;
+    padding: 16px;
     background: var(--el-bg-color);
     border-radius: 15px;
     border: 1px solid var(--el-border-color);
     box-shadow: 0 4px 15px rgba(0,0,0,0.1);
-    margin-top: 10px;
+    margin-top: 0;
   }
 }
 
@@ -3297,12 +3300,12 @@ onMounted(async () => {
     margin-bottom: 8px;
 
     .report-icon {
-      font-size: 24px;
+      font-size: 28px;
       margin-right: 12px;
     }
 
     .report-name {
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 700;
       color: #495057;
     }
@@ -3310,7 +3313,7 @@ onMounted(async () => {
 
   .report-description {
     color: #6c757d;
-    font-size: 16px;
+    font-size: 18px;
     line-height: 1.5;
     margin-left: 36px; /* 对齐图标后的文字 */
   }
@@ -3319,7 +3322,7 @@ onMounted(async () => {
 /* 报告内容包装器 */
 .report-content-wrapper {
   background: var(--el-bg-color);
-  padding: 25px;
+  padding: 18px;
   border-radius: 12px;
   border: 1px solid var(--el-border-color);
   box-shadow: 0 2px 8px rgba(0,0,0,0.1);
@@ -3329,7 +3332,7 @@ onMounted(async () => {
 .report-content {
   line-height: 1.7;
   color: #495057;
-  font-size: 16px;
+  font-size: 18px;
 
   /* 标题样式 */
   h1, h2, h3, h4, h5, h6 {
@@ -3338,10 +3341,10 @@ onMounted(async () => {
     font-weight: 600 !important;
   }
 
-  h1 { font-size: 24px !important; }
-  h2 { font-size: 20px !important; }
-  h3 { font-size: 18px !important; }
-  h4 { font-size: 16px !important; }
+  h1 { font-size: 28px !important; }
+  h2 { font-size: 24px !important; }
+  h3 { font-size: 20px !important; }
+  h4 { font-size: 18px !important; }
 
   /* 段落样式 */
   p {
@@ -3378,7 +3381,7 @@ onMounted(async () => {
     padding: 2px 6px !important;
     border-radius: 4px !important;
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace !important;
-    font-size: 14px !important;
+    font-size: 16px !important;
     color: #e11d48 !important;
   }
 

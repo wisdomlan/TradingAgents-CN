@@ -939,7 +939,7 @@ watch(
             display: flex;
             align-items: center;
             gap: 8px;
-            font-size: 24px;
+            font-size: 28px;
             font-weight: 600;
             color: var(--el-text-color-primary);
             margin: 0 0 12px 0;
@@ -956,7 +956,7 @@ watch(
               align-items: center;
               gap: 4px;
               color: var(--el-text-color-regular);
-              font-size: 14px;
+              font-size: 16px;
             }
           }
         }
@@ -1235,17 +1235,21 @@ watch(
     }
 
     .module-content {
+      /* 报告面板铺满标签页区域 */
+      width: 100%;
+
       .markdown-content {
-        line-height: 1.6;
+        font-size: 18px;
+        line-height: 1.7;
         
         :deep(h1), :deep(h2), :deep(h3) {
           margin: 16px 0 8px 0;
           color: var(--el-text-color-primary);
         }
 
-        :deep(h1) { font-size: 24px; }
-        :deep(h2) { font-size: 20px; }
-        :deep(h3) { font-size: 16px; }
+        :deep(h1) { font-size: 28px; }
+        :deep(h2) { font-size: 24px; }
+        :deep(h3) { font-size: 20px; }
       }
 
       .json-content {
@@ -1254,8 +1258,8 @@ watch(
           padding: 16px;
           border-radius: 8px;
           overflow-x: auto;
-          font-size: 14px;
-          line-height: 1.4;
+          font-size: 16px;
+          line-height: 1.5;
         }
       }
     }

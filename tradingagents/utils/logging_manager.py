@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import os
 import sys
+import platform
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional, Union
@@ -17,6 +18,16 @@ import toml
 # 注意：这里不能导入自己，会造成循环导入
 # 在日志系统初始化前，使用标准库自举日志器，避免未定义引用
 _bootstrap_logger = logging.getLogger("tradingagents.logging_manager")
+
+# Windows 上多个进程同时写同一个日志文件时，标准 RotatingFileHandler 在轮转
+# 时需要重命名文件，而 Windows 不允许重命名被其他进程占用的文件（WinError 32）。
+# 优先使用并发安全的处理器（通过 .lock 文件协调多进程轮转）。
+_IS_WINDOWS = platform.system() == "Windows"
+try:
+    from concurrent_log_handler import ConcurrentRotatingFileHandler
+    _USE_CONCURRENT_HANDLER = True
+except ImportError:
+    _USE_CONCURRENT_HANDLER = False
 
 
 class ColoredFormatter(logging.Formatter):
@@ -194,9 +205,16 @@ class TradingAgentsLogger:
         root_logger = logging.getLogger()
         root_logger.setLevel(getattr(logging, self.config['level']))
         
-        # 清除现有处理器
-        root_logger.handlers.clear()
-        
+        # 清除现有处理器：先 close() 释放文件句柄，再移除。
+        # 仅调用 handlers.clear() 不会关闭文件流，Windows 上残留的句柄会
+        # 导致后续 RotatingFileHandler 轮转时无法重命名日志（WinError 32）。
+        for existing_handler in root_logger.handlers[:]:
+            root_logger.removeHandler(existing_handler)
+            try:
+                existing_handler.close()
+            except Exception:
+                pass
+
         # 添加处理器
         self._add_console_handler(root_logger)
 
@@ -227,6 +245,28 @@ class TradingAgentsLogger:
         console_handler.setFormatter(formatter)
         logger.addHandler(console_handler)
     
+    def _create_rotating_handler(self, filename, max_bytes: int, backup_count: int,
+                                encoding: str = 'utf-8') -> logging.Handler:
+        """创建日志轮转处理器。
+
+        Windows 多进程场景下使用 ConcurrentRotatingFileHandler，避免轮转时
+        因文件被其他进程占用而抛出 WinError 32；其他平台/缺少依赖时回退到
+        标准 RotatingFileHandler。
+        """
+        if _USE_CONCURRENT_HANDLER:
+            return ConcurrentRotatingFileHandler(
+                filename,
+                maxBytes=max_bytes,
+                backupCount=backup_count,
+                encoding=encoding
+            )
+        return logging.handlers.RotatingFileHandler(
+            filename,
+            maxBytes=max_bytes,
+            backupCount=backup_count,
+            encoding=encoding
+        )
+
     def _add_file_handler(self, logger: logging.Logger):
         """添加文件处理器"""
         if not self.config['handlers']['file']['enabled']:
@@ -239,12 +279,7 @@ class TradingAgentsLogger:
         max_size = self._parse_size(self.config['handlers']['file']['max_size'])
         backup_count = self.config['handlers']['file']['backup_count']
 
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file,
-            maxBytes=max_size,
-            backupCount=backup_count,
-            encoding='utf-8'
-        )
+        file_handler = self._create_rotating_handler(log_file, max_size, backup_count)
 
         file_level = getattr(logging, self.config['handlers']['file']['level'])
         file_handler.setLevel(file_level)
@@ -267,12 +302,7 @@ class TradingAgentsLogger:
         max_size = self._parse_size(error_config.get('max_size', '10MB'))
         backup_count = error_config.get('backup_count', 5)
 
-        error_handler = logging.handlers.RotatingFileHandler(
-            error_log_file,
-            maxBytes=max_size,
-            backupCount=backup_count,
-            encoding='utf-8'
-        )
+        error_handler = self._create_rotating_handler(error_log_file, max_size, backup_count)
 
         # 🔧 只记录WARNING及以上级别（WARNING, ERROR, CRITICAL）
         error_level = getattr(logging, error_config.get('level', 'WARNING'))
@@ -287,11 +317,8 @@ class TradingAgentsLogger:
         log_dir = Path(self.config['handlers']['structured']['directory'])
         log_file = log_dir / 'tradingagents_structured.log'
         
-        structured_handler = logging.handlers.RotatingFileHandler(
-            log_file,
-            maxBytes=self._parse_size('10MB'),
-            backupCount=3,
-            encoding='utf-8'
+        structured_handler = self._create_rotating_handler(
+            log_file, self._parse_size('10MB'), 3
         )
         
         structured_level = getattr(logging, self.config['handlers']['structured']['level'])
@@ -442,7 +469,13 @@ def get_logger(name: str) -> logging.Logger:
 
 
 def setup_logging(config: Optional[Dict[str, Any]] = None):
-    """设置项目日志系统（便捷函数）"""
+    """设置项目日志系统（便捷函数）
+
+    重复调用且未指定新配置时直接复用现有实例，避免反复重建 handler
+    造成文件句柄泄漏。
+    """
     global _logger_manager
+    if _logger_manager is not None and config is None:
+        return _logger_manager
     _logger_manager = TradingAgentsLogger(config)
     return _logger_manager
