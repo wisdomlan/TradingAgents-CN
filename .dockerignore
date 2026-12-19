@@ -70,6 +70,12 @@ frontend/dist/
 frontend/node_modules/
 frontend/.vite/
 frontend/coverage/
+# Vibe-Trading 子应用：后端源码保留，前端在 Docker 构建阶段重新编译
+vibe/frontend/node_modules/
+vibe/frontend/dist/
+vibe/frontend/.vite/
+vibe/frontend/coverage/
+vibe/agent/**/__pycache__/
 
 # IDE和编辑器
 .vscode/
@@ -134,4 +140,8 @@ scripts/full_redeploy_*.sh
 .editorconfig
 .prettierrc
 # 注意：不排除 tsconfig.json、vite.config.js 等，因为前端构建需要这些文件
+
+# Vibe-Trading 运行所需 Markdown（技能定义 SKILL.md 等）与环境示例
+!vibe/**/*.md
+!vibe/agent/.env.example
 

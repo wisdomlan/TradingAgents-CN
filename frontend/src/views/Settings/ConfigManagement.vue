@@ -56,6 +56,10 @@
               <el-icon><Tools /></el-icon>
               <span>系统设置</span>
             </el-menu-item>
+            <el-menu-item index="vibe-settings">
+              <el-icon><DataAnalysis /></el-icon>
+              <span>Vibe-Trading 设置</span>
+            </el-menu-item>
             <el-menu-item index="api-keys">
               <el-icon><Key /></el-icon>
               <span>API密钥状态</span>
@@ -775,6 +779,32 @@
           </el-form>
         </el-card>
 
+        <!-- Vibe-Trading 设置（Vibe 专属项；大模型/数据源已与宿主配置深度整合） -->
+        <el-card v-show="activeTab === 'vibe-settings'" class="config-content vibe-settings-card" shadow="never">
+          <template #header>
+            <div class="card-header">
+              <h3>Vibe-Trading 设置</h3>
+              <el-text type="info" size="small">
+                仅保留 Vibe 专属设置：API 访问密钥、通知渠道、时间显示、软件更新、历史存储
+              </el-text>
+            </div>
+          </template>
+          <div class="vibe-integration-bar">
+            <span class="vibe-integration-text">大模型、数据源等配置已与宿主整合并自动同步：</span>
+            <el-button link type="primary" @click="handleMenuSelect('llm')">大模型配置</el-button>
+            <el-button link type="primary" @click="handleMenuSelect('providers')">厂家管理</el-button>
+            <el-button link type="primary" @click="handleMenuSelect('datasource')">数据源配置</el-button>
+            <el-button link type="primary" :loading="reloadLoading" @click="handleReloadConfig">重载配置</el-button>
+          </div>
+          <VibeEmbedFrame
+            v-if="vibeTabMounted"
+            path="/settings"
+            title="Vibe-Trading 设置"
+            height="calc(100vh - 420px)"
+            min-height="520px"
+          />
+        </el-card>
+
         <!-- API密钥状态 -->
         <el-card v-show="activeTab === 'api-keys'" class="config-content" shadow="never">
           <template #header>
@@ -1074,6 +1104,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Setting,
@@ -1090,7 +1121,8 @@ import {
   CircleCheck,
   Collection,
   Star,
-  Money
+  Money,
+  DataAnalysis
 } from '@element-plus/icons-vue'
 
 import {
@@ -1104,6 +1136,7 @@ import {
   type SettingMeta
 } from '@/api/config'
 import ConfigValidator from '@/components/ConfigValidator.vue'
+import VibeEmbedFrame from '@/components/VibeEmbedFrame.vue'
 import LLMConfigDialog from './components/LLMConfigDialog.vue'
 import ProviderDialog from './components/ProviderDialog.vue'
 import ModelCatalogManagement from './components/ModelCatalogManagement.vue'
@@ -1112,8 +1145,21 @@ import MarketCategoryManagement from './components/MarketCategoryManagement.vue'
 import DataSourceGroupingDialog from './components/DataSourceGroupingDialog.vue'
 import SortableDataSourceList from './components/SortableDataSourceList.vue'
 
+// 合法标签（与左侧菜单 index 对应）
+const VALID_TABS = [
+  'validation', 'providers', 'model-catalog', 'llm', 'datasource',
+  'database', 'system', 'vibe-settings', 'api-keys', 'import-export'
+]
+
+const route = useRoute()
+const queryTab = typeof route.query.tab === 'string' && VALID_TABS.includes(route.query.tab)
+  ? route.query.tab
+  : 'validation'
+
 // 响应式数据
-const activeTab = ref('validation')
+const activeTab = ref(queryTab)
+// Vibe 设置 iframe 首次进入该标签时才挂载，避免无谓加载
+const vibeTabMounted = ref(queryTab === 'vibe-settings')
 const providers = ref<LLMProvider[]>([])
 const llmConfigs = ref<LLMConfig[]>([])
 const llmConfigGroups = ref<any[]>([])
@@ -1180,8 +1226,21 @@ const testingProviders = ref<Record<string, boolean>>({})
 // 方法
 const handleMenuSelect = (index: string) => {
   activeTab.value = index
+  if (index === 'vibe-settings') vibeTabMounted.value = true
   loadTabData(index)
 }
+
+// 支持 ?tab=<标签> 深链（例如从旧的 /vibe-app/settings 重定向过来）
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (typeof tab !== 'string' || !VALID_TABS.includes(tab)) return
+    if (tab === activeTab.value) return
+    activeTab.value = tab
+    if (tab === 'vibe-settings') vibeTabMounted.value = true
+    loadTabData(tab)
+  }
+)
 
 const loadTabData = async (tab: string) => {
   switch (tab) {
@@ -1206,6 +1265,9 @@ const loadTabData = async (tab: string) => {
     case 'api-keys':
       await loadProviders()
       await loadLLMConfigs()
+      break
+    case 'vibe-settings':
+      // Vibe-Trading 设置由内嵌 iframe 自行加载
       break
   }
 }
@@ -2268,6 +2330,29 @@ onMounted(async () => {
   .config-menu {
     .config-nav {
       border: none;
+    }
+  }
+
+  // Vibe-Trading 内嵌设置页：去掉卡片内边距，让 iframe 占满
+  .vibe-settings-card {
+    :deep(.el-card__body) {
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .vibe-integration-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+      background: var(--el-fill-color-light);
+      font-size: 13px;
+
+      .vibe-integration-text {
+        color: var(--el-text-color-secondary);
+      }
     }
   }
 

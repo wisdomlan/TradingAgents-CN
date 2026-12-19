@@ -2,8 +2,16 @@
 # 前后端分离架构 - 后端服务
 # 支持多架构: amd64, arm64
 
+# 构建 Vibe-Trading React 前端（React 19 + Vite 8，要求 Node >=22.22）
+FROM node:22-bookworm AS vibe-frontend-build
+WORKDIR /vibe-frontend
+COPY vibe/frontend/package.json vibe/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY vibe/frontend/ ./
+RUN npm run build
+
 # 使用 Debian Bookworm (稳定版) 而不是 Trixie (测试版)
-FROM python:3.10-slim-bookworm
+FROM python:3.11-slim-bookworm
 
 # 获取构建架构信息
 ARG TARGETARCH
@@ -32,6 +40,15 @@ RUN mkdir -p /app/logs /app/data /app/config && \
         curl \
         fontconfig \
         fonts-noto-cjk \
+        shared-mime-info \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz0b \
+        libharfbuzz-subset0 \
+        libcairo2 \
+        libgdk-pixbuf-2.0-0 \
+        libffi8 \
         wget \
         xvfb && \
     # 根据架构设置变量
@@ -75,6 +92,11 @@ COPY config ./config
 COPY scripts ./scripts
 COPY docs ./docs
 COPY install ./install
+# Vibe-Trading 后端与构建后的前端（源码保留 MIT LICENSE/NOTICE，见 vibe/）
+COPY vibe/agent ./vibe/agent
+COPY vibe/LICENSE vibe/NOTICE vibe/pyproject.toml ./vibe/
+COPY --from=vibe-frontend-build /vibe-frontend/dist ./vibe/frontend/dist
+RUN mkdir -p /app/data/vibe-trading
 
 # 复制Docker环境配置文件
 COPY .env.docker ./.env
@@ -82,8 +104,9 @@ COPY .env.docker ./.env
 # 暴露后端端口（与docker-compose.v1.0.0.yml一致）
 EXPOSE 8000
 
-# Docker环境标识
+# Docker环境标识与 Vibe-Trading 运行时目录
 ENV DOCKER_CONTAINER=true
+ENV VIBE_TRADING_HOME=/app/data/vibe-trading
 
 # 启动FastAPI服务
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

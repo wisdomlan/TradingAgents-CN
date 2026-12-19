@@ -41,6 +41,11 @@ services:
       API_PORT: "8000"
       # CORS配置
       CORS_ORIGINS: "http://localhost:3000,http://localhost:8080,http://localhost:5173"
+      # Vibe-Trading 运行时数据目录（持久化在 ./data:/app/data）与反向代理信任
+      VIBE_TRADING_HOME: "/app/data/vibe-trading"
+      VIBE_TRADING_TRUST_PROXY: "1"
+      # 让经 Nginx 转发的主机浏览器（Docker 网关地址）仍按本地访问处理；勿在不可信网络启用
+      VIBE_TRADING_TRUST_DOCKER_LOOPBACK: "1"
     depends_on:
       mongodb:
         condition: service_healthy

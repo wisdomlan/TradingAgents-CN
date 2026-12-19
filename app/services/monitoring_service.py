@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 from app.core.database import get_mongo_db
-from app.services.backtest.metrics import summarize
+from app.services.performance_metrics import summarize
 from app.utils.timezone import now_tz
 
 logger = logging.getLogger(__name__)

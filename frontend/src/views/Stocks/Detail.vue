@@ -436,6 +436,15 @@ const stockName = ref('')
 const market = ref('')
 const isFav = ref(false)
 
+// 默认展示最近 120 根 K 线（日K 即 120 个交易日）
+// 下方 dataZoom 滑块可拖动查看自上市以来的全部 K 线
+const DEFAULT_KLINE_COUNT = 120
+
+function klineZoomStart(total: number): number {
+  if (!total || total <= DEFAULT_KLINE_COUNT) return 0
+  return ((total - DEFAULT_KLINE_COUNT) / total) * 100
+}
+
 // ECharts K线配置
 const kOption = ref<EChartsOption>({
   grid: { left: 40, right: 20, top: 20, bottom: 40 },
@@ -454,8 +463,8 @@ const kOption = ref<EChartsOption>({
     type: 'value'
   },
   dataZoom: [
-    { type: 'inside', start: 70, end: 100, filterMode: 'filter' },
-    { type: 'slider', start: 70, end: 100, filterMode: 'filter', bottom: 0, height: 18 }
+    { type: 'inside', start: 0, end: 100, filterMode: 'filter' },
+    { type: 'slider', start: 0, end: 100, filterMode: 'filter', bottom: 0, height: 18 }
   ],
   series: [
     {
@@ -884,9 +893,15 @@ async function fetchKline() {
       lastKClose.value = values[values.length - 1][1]
     }
 
+    // 默认只展示最近 120 个交易日的 K 线，滑块可拖动查看自上市以来全部走势
+    const zoomStart = klineZoomStart(category.length)
     kOption.value = {
       ...kOption.value,
       xAxis: { type: 'category', data: category, boundaryGap: true, axisLine: { onZero: false } },
+      dataZoom: [
+        { type: 'inside', start: zoomStart, end: 100, filterMode: 'filter' },
+        { type: 'slider', start: zoomStart, end: 100, filterMode: 'filter', bottom: 0, height: 18 }
+      ],
       series: [
         {
           type: 'candlestick',

@@ -170,6 +170,11 @@
   - [上游同步策略](./docs/maintenance/upstream-sync.md)
   - [人工上游吸收清单](./docs/maintenance/manual-upstream-absorption-checklist.md)
 
+### Vibe-Trading 集成
+
+- 已集成 [HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading) 全部功能（市场研究、Quant Lab / Alpha Zoo、回测、Options Lab、Portfolio、Paper Trading、Shadow Account、券商连接、Desk 研究团队、Scheduled 研究、Projects、MCP / API 等），前后端统一挂载在 `/vibe/`。
+- 详细部署、环境变量（`VIBE_TRADING_HOME`、`VIBE_TRADING_TRUST_PROXY`、`API_AUTH_KEY`）、Docker 构建与许可证说明见：[Vibe-Trading 集成说明](./docs/features/vibe-trading-integration.md)。
+
 - `v1.0.1` 已明确同步到当前版本的上游能力包括：
   - `llm_clients` 抽象层主链路
   - 共享模型目录与轻量校验

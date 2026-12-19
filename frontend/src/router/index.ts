@@ -16,6 +16,33 @@ NProgress.configure({
   speed: 500
 })
 
+// Vibe-Trading 各功能页在宿主页签栏中显示的标题（对应侧边栏 Vibe 子菜单）
+const vibeTabRoutes: RouteRecordRaw[] = (
+  [
+    { path: '', name: 'VibeAgent', title: '智能体' },
+    { path: 'reports', name: 'VibeReports', title: '分析报告' },
+    { path: 'projects', name: 'VibeProjects', title: '研究项目' },
+    { path: 'paper-trading', name: 'VibePaperTrading', title: '模拟交易' },
+    { path: 'portfolio', name: 'VibePortfolio', title: '投资组合' },
+    { path: 'alpha-zoo', name: 'VibeAlphaZoo', title: 'Alpha Zoo' },
+    { path: 'research-lab', name: 'VibeResearchLab', title: '研究实验室' },
+    { path: 'options', name: 'VibeOptions', title: '期权实验室' },
+    { path: 'correlation', name: 'VibeCorrelation', title: '相关性分析' },
+    { path: 'scheduled', name: 'VibeScheduled', title: '定时任务' },
+    { path: 'runtime', name: 'VibeRuntime', title: '运行状态' }
+  ] as const
+).map(item => ({
+  path: item.path,
+  name: item.name,
+  component: () => import('@/views/VibeWorkspace/index.vue'),
+  meta: {
+    title: `Vibe-Trading · ${item.title}`,
+    requiresAuth: true,
+    hideInMenu: true,
+    transition: 'fade'
+  }
+}))
+
 // 路由配置
 const routes: RouteRecordRaw[] = [
   {
@@ -392,52 +419,6 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
-    path: '/backtest',
-    name: 'Backtest',
-    component: () => import('@/layouts/BasicLayout.vue'),
-    meta: {
-      title: '量化回测',
-      icon: 'TrendCharts',
-      requiresAuth: true,
-      transition: 'slide-up'
-    },
-    children: [
-      {
-        path: '',
-        name: 'BacktestHome',
-        component: () => import('@/views/Backtest/index.vue'),
-        meta: {
-          title: '量化回测',
-          requiresAuth: true
-        }
-      }
-    ]
-  },
-
-  {
-    path: '/strategies',
-    name: 'Strategies',
-    component: () => import('@/layouts/BasicLayout.vue'),
-    meta: {
-      title: '策略引擎',
-      icon: 'SetUp',
-      requiresAuth: true,
-      transition: 'slide-up'
-    },
-    children: [
-      {
-        path: '',
-        name: 'StrategiesHome',
-        component: () => import('@/views/Strategies/index.vue'),
-        meta: {
-          title: '策略引擎',
-          requiresAuth: true
-        }
-      }
-    ]
-  },
-
-  {
     path: '/risk-monitoring',
     name: 'RiskMonitoring',
     component: () => import('@/layouts/BasicLayout.vue'),
@@ -483,6 +464,41 @@ const routes: RouteRecordRaw[] = [
     ]
   },
 
+  {
+    // Vibe-Trading 设置页已合并到配置管理；旧地址重定向到对应标签。
+    path: '/vibe-app/settings',
+    name: 'VibeSettingsRedirect',
+    redirect: { path: '/settings/config', query: { tab: 'vibe-settings' } },
+    meta: { title: 'Vibe-Trading 设置', hideInMenu: true, hideTab: true, requiresAuth: true }
+  },
+  {
+    // Vibe-Trading 内嵌工作区：作为 BasicLayout 的子路由挂载，使其在宿主
+    // 主页面内以多页签方式打开（保留侧边栏与页签栏），iframe 加载 /vibe/<path>?embed=1。
+    path: '/vibe-app',
+    name: 'VibeTrading',
+    component: () => import('@/layouts/BasicLayout.vue'),
+    meta: {
+      title: 'Vibe-Trading',
+      icon: 'DataAnalysis',
+      requiresAuth: true,
+      hideInMenu: true
+    },
+    children: [
+      ...vibeTabRoutes,
+      {
+        // 兜底：Vibe 内部深层路由（如详情页）同样在宿主页签中打开。
+        path: ':pathMatch(.*)*',
+        name: 'VibeWorkspace',
+        component: () => import('@/views/VibeWorkspace/index.vue'),
+        meta: {
+          title: 'Vibe-Trading',
+          requiresAuth: true,
+          hideInMenu: true,
+          transition: 'fade'
+        }
+      }
+    ]
+  },
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',

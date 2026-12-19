@@ -106,6 +106,11 @@ services:
       BCRYPT_ROUNDS: "12"
       # CORS配置（允许 Nginx 代理）
       CORS_ORIGINS: "*"
+      # Vibe-Trading 运行时数据目录与反向代理信任
+      VIBE_TRADING_HOME: "/app/data/vibe-trading"
+      VIBE_TRADING_TRUST_PROXY: "1"
+      # 让经 Nginx 转发的主机浏览器（Docker 网关地址）仍按本地访问处理；勿在不可信网络启用
+      VIBE_TRADING_TRUST_DOCKER_LOOPBACK: "1"
       # AI模型API密钥（从.env文件读取，environment部分需要显式声明才能覆盖镜像内的占位符）
       DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY}"
       DASHSCOPE_ENABLED: "${DASHSCOPE_ENABLED:-false}"

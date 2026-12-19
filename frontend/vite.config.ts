@@ -55,6 +55,15 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
         ws: true  // 🔥 启用 WebSocket 代理支持
+      },
+      // Vibe-Trading 子应用（API + SPA，含 SSE 流）。
+      // 用正则精确匹配 /vibe、/vibe/、/vibe/...，避免前缀匹配误伤
+      // 宿主的 /vibe-app/<path> 内嵌工作区路由（否则会被错误代理到后端）。
+      '^/vibe(/|\\?|$)': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        secure: false,
+        ws: true
       }
     }
   },

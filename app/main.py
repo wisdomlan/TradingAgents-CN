@@ -38,10 +38,8 @@ from app.routers import notifications as notifications_router
 from app.routers import websocket_notifications as websocket_notifications_router
 from app.routers import scheduler as scheduler_router
 from app.routers import quant_data as quant_data_router
-from app.routers import backtest as backtest_router
 from app.routers import quant_auxiliary as quant_auxiliary_router
 from app.routers import astock_data as astock_data_router
-from app.routers import strategies as strategies_router
 from app.routers import risk_monitoring as risk_monitoring_router
 from app.routers import data_monitor as data_monitor_router
 from app.services.basics_sync_service import get_basics_sync_service
@@ -644,9 +642,25 @@ async def lifespan(app: FastAPI):
         logger.error(f"❌ 调度器启动失败: {e}", exc_info=True)
         raise  # 抛出异常，阻止应用启动
 
+    # 启动 Vibe-Trading 子应用生命周期（失败不阻断主应用）
+    vibe_lifespan = None
+    try:
+        from app.vibe_integration import mount_vibe, start_vibe_lifespan
+        mount_vibe(app)
+        vibe_lifespan = await start_vibe_lifespan(app)
+    except Exception as e:
+        logger.warning(f"Vibe-Trading 启动失败（已忽略）: {e}")
+
     try:
         yield
     finally:
+        # 关闭 Vibe-Trading 子应用后台任务
+        try:
+            from app.vibe_integration import stop_vibe_lifespan
+            await stop_vibe_lifespan(vibe_lifespan)
+        except Exception as e:
+            logger.warning(f"Vibe-Trading cleanup error: {e}")
+
         # 关闭时清理
         if scheduler:
             try:
@@ -791,10 +805,8 @@ app.include_router(baostock_init.router, prefix="/api", tags=["baostock-init"])
 app.include_router(historical_data.router, tags=["historical-data"])
 app.include_router(multi_period_sync.router, tags=["multi-period-sync"])
 app.include_router(quant_data_router.router, tags=["quant-data"])
-app.include_router(backtest_router.router, tags=["backtest"])
 app.include_router(quant_auxiliary_router.router, tags=["quant-auxiliary"])
 app.include_router(astock_data_router.router, tags=["astock-data"])
-app.include_router(strategies_router.router, tags=["strategies"])
 app.include_router(risk_monitoring_router.risk_router, tags=["risk"])
 app.include_router(risk_monitoring_router.monitor_router, tags=["monitoring"])
 app.include_router(data_monitor_router.router)
@@ -814,6 +826,14 @@ async def root():
         "status": "running",
         "docs_url": "/docs" if settings.DEBUG else None
     }
+
+
+# 挂载 Vibe-Trading 子应用（REST API + 构建后的 SPA 均位于 /vibe 前缀下）
+try:
+    from app.vibe_integration import mount_vibe
+    mount_vibe(app)
+except Exception as e:
+    logging.getLogger("app.main").warning(f"Vibe-Trading mount skipped: {e}")
 
 
 if __name__ == "__main__":

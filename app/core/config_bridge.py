@@ -295,6 +295,21 @@ def bridge_config_to_env():
             # 不在异步上下文中，使用 asyncio.run
             asyncio.run(_sync_pricing_config_from_db())
 
+        # 8. 深度整合：将宿主的 LLM / 数据源配置同步到 Vibe-Trading 设置文件与运行环境
+        try:
+            from app.vibe_config_sync import sync_host_config_to_vibe
+
+            sync_result = sync_host_config_to_vibe()
+            if sync_result.get("synced"):
+                logger.info(
+                    "  ✓ 已同步宿主配置到 Vibe-Trading: %s",
+                    ", ".join(sync_result.get("keys") or []),
+                )
+            else:
+                logger.info("  ℹ️  Vibe-Trading 配置同步跳过: %s", sync_result.get("error", "无重叠配置"))
+        except Exception as vibe_sync_err:
+            logger.warning(f"  ⚠️  Vibe-Trading 配置同步失败: {vibe_sync_err}")
+
         logger.info(f"✅ 配置桥接完成，共桥接 {bridged_count} 项配置")
         return True
 
